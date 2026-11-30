@@ -42,7 +42,12 @@ export default async function Page({ params, searchParams }: {
     const staff=await staffSession();
     const service=staffService();
     if (staff && service && await invited(service,"admin",staff.email)) {
-      if (screen[0]==="security") return <main className="narrow transaction-page"><AdminMfa /></main>;
+      if (screen.length === 1 && screen[0] === "security") {
+        const verificationRequired = !session;
+        return <OpsShell area="admin" path="/admin/security" email={staff.email} verificationRequired={verificationRequired}>
+          <AdminMfa verificationRequired={verificationRequired} />
+        </OpsShell>;
+      }
       if (!session) redirect("/admin/security");
     }
   }

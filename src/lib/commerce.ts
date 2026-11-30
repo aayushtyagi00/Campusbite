@@ -6,7 +6,7 @@ import { foodCourts, type FoodCourt } from "./campus";
 import type { FoodCourtId, Fulfillment, Stall } from "./campus";
 import type { StudentOrderHistory } from "./student-order-types";
 import { studentAccount, studentIdentity } from "./student-auth";
-import type { CommerceMenuRow } from "./staff/database";
+import type { CommerceMenuRow, Storefront } from "./staff/database";
 
 export const commerceDb = () => {
   const url = process.env.SUPABASE_URL?.trim();
@@ -23,24 +23,35 @@ export function catalogProduct({ stall_slug, sold_out, stock_remaining, ...item 
 
 const activeStorefronts = unstable_cache(async (_project: string) => {
   const db = commerceDb();
-  const [storefronts, menu] = await Promise.all([
-    db.from("commerce_stalls").select(`
-      slug,display_name,location,cuisine,court,photo,opens,closes,capacity,enabled,
-      vendor_paused,closed_dates,basket_limit,weekly_hours,pickup_minutes,holding_minutes,
-      vendor_shops!inner(id,vendor_applications!inner(id))
-    `)
+  const columns = [
+    "slug", "display_name", "location", "cuisine", "court", "photo", "opens", "closes", "capacity", "enabled",
+    "vendor_paused", "closed_dates", "basket_limit", "weekly_hours", "pickup_minutes",
+  ] as const;
+  type PublicStorefront = Pick<Storefront, typeof columns[number]> & Partial<Pick<Storefront, "holding_minutes">>;
+  const application = "vendor_shops!inner(id,vendor_applications!inner(id))";
+  const storefrontQuery = (includeHoldingMinutes: boolean) =>
+    db.from("commerce_stalls").select(
+      [...columns, ...(includeHoldingMinutes ? ["holding_minutes"] : []), application].join(",")
+    )
       .eq("published", true).eq("standing", "approved")
       .eq("vendor_shops.vendor_applications.status", "approved")
       .not("vendor_shops.vendor_applications.applicant_id", "is", null)
       .not("vendor_shops.vendor_applications.verified_at", "is", null)
-      .order("display_name"),
+      .order("display_name")
+      .overrideTypes<PublicStorefront[], { merge: false }>();
+  const [storefronts, menu] = await Promise.all([
+    storefrontQuery(true),
     db.from("commerce_menu").select("id,stall_slug,name,category,description,price,prep,diet,photo,sold_out,stock_remaining").eq("archived", false).order("name"),
   ]);
-  if (storefronts.error || menu.error) throw new Error("Catalog is unavailable");
-  const stalls: Stall[] = storefronts.data.map(row => ({
+  // Older databases can serve the catalog before the optional pickup holding policy is installed.
+  const listings = storefronts.error?.code === "42703" && storefronts.error.message.includes("commerce_stalls.holding_minutes")
+    ? await storefrontQuery(false)
+    : storefronts;
+  if (listings.error || menu.error) throw new Error("Catalog is unavailable");
+  const stalls: Stall[] = listings.data.map(row => ({
     id: row.slug, name: row.display_name, location: row.location, cuisine: row.cuisine, photo: row.photo,
     opening: row.opens?.slice(0, 5) ?? "", closing: row.closes?.slice(0, 5) ?? "",
-    holdingMinutes:row.holding_minutes, weeklyHours: row.weekly_hours, pickupMinutes: row.pickup_minutes,
+    holdingMinutes: row.holding_minutes, weeklyHours: row.weekly_hours, pickupMinutes: row.pickup_minutes,
     foodCourt: row.court as FoodCourtId, capacity: row.capacity, closedDates: row.closed_dates, basketLimit: row.basket_limit, paused: !row.enabled || row.vendor_paused, approval: "Approved",
   }));
   const published = new Set(stalls.map(stall => stall.id));

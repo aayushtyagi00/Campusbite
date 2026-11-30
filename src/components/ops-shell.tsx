@@ -1,4 +1,4 @@
-import { ClipboardList, Gauge, LayoutGrid, ShieldCheck, Store, CookingPot, CalendarClock, Wallet } from "lucide-react";
+import { ClipboardList, Gauge, LayoutGrid, LockKeyhole, ShieldCheck, Store, CookingPot, CalendarClock, Wallet } from "lucide-react";
 import Link from "next/link";
 import { NavigationHint } from "./navigation-hint";
 import { staffSignOut } from "@/lib/staff/actions";
@@ -20,16 +20,30 @@ const links = {
   ],
 } as const;
 
-export function OpsShell({ area, path, email, shop, staffOnly, children }: { area: keyof typeof links; path: string; email: string; shop?: string; staffOnly?: boolean; children: React.ReactNode }) {
+const commerceLink = ["/admin/orders", "Commerce operations", LayoutGrid] as const;
+
+export function OpsShell({ area, path, email, shop, staffOnly, verificationRequired, children }: {
+  area: keyof typeof links;
+  path: string;
+  email: string;
+  shop?: string;
+  staffOnly?: boolean;
+  verificationRequired?: boolean;
+  children: React.ReactNode;
+}) {
+  const items = area === "admin" && liveCommerce() ? [...links.admin, commerceLink] : links[area];
   return <div className="ops">
     <aside className="ops-sidebar">
       <Brand />
       <span className="eyebrow ops-area">{area === "vendor" ? "Vendor workspace" : "Admin workspace"}</span>
       <nav aria-label={area === "vendor" ? "Vendor navigation" : "Admin navigation"}>
-        {links[area].filter(([href]) => !staffOnly || href === "/vendor/board").map(([href, label, Icon]) => <Link key={href} href={shop ? href + "?shop=" + shop : href} aria-current={path === href ? "page" : undefined}><Icon size={18} />{label}<NavigationHint /></Link>)}
-        {area === "admin" && liveCommerce() && <Link href="/admin/orders" aria-current={path === "/admin/orders" ? "page" : undefined}>
-          <LayoutGrid size={18} /> Commerce operations
-        <NavigationHint /></Link>}
+        {items.filter(([href]) => !staffOnly || href === "/vendor/board").map(([href, label, Icon]) =>
+          verificationRequired && href !== path
+            ? <span key={href} role="link" aria-disabled="true"><Icon size={18} aria-hidden="true" />{label}<LockKeyhole size={14} className="push" aria-hidden="true" /></span>
+            : <Link key={href} href={shop ? href + "?shop=" + shop : href} aria-current={path === href ? "page" : undefined}>
+              <Icon size={18} aria-hidden="true" />{label}<NavigationHint />
+            </Link>
+        )}
       </nav>
       <Link className="text-link ops-return" href={area === "vendor" ? "/vendor" : "/"}>{area === "vendor" ? "Vendor homepage" : "Student website"}<NavigationHint /></Link>
       <form action={staffSignOut} className="ops-sign-out"><button className="button secondary compact">Sign out</button></form>
@@ -37,7 +51,7 @@ export function OpsShell({ area, path, email, shop, staffOnly, children }: { are
     <main className="ops-main" id="main">
       <div className="staff-identity"><ShieldCheck size={17} aria-hidden="true" /><span>{email}</span></div>
       {children}
-      <PushControl audience={area} shop={shop} />
+      {!verificationRequired && <PushControl audience={area} shop={shop} />}
     </main>
   </div>;
 }

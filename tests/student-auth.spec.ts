@@ -83,16 +83,29 @@ test("the scheduled worker recovers a captured payment after the browser closes"
 
 test("admin test checkout confirms capture and distinguishes authorization", async ({ page, context }) => {
   const user = { id:"00000000-0000-4000-8000-000000000085", email:"admin@example.test", email_confirmed_at:"2026-11-19T00:00:00Z" };
+  let assured = false;
   const fixture = createServer((req,res) => {
     res.setHeader("Content-Type","application/json");
     if (req.url === "/auth/v1/user") return res.end(JSON.stringify(user));
-    if (req.url === "/rest/v1/rpc/campusbite_is_admin" || req.url === "/rest/v1/rpc/campusbite_consume_attempt") return res.end("true");
+    if (req.url === "/rest/v1/rpc/campusbite_is_admin") return res.end(JSON.stringify(assured));
+    if (req.url?.startsWith("/rest/v1/staff_admins?")) return res.end(JSON.stringify({ email: user.email }));
+    if (req.url === "/rest/v1/rpc/campusbite_consume_attempt") return res.end("true");
     return res.writeHead(404).end("{}");
   });
   await new Promise<void>((resolve,reject) => fixture.once("error",reject).listen(3110,"127.0.0.1",resolve));
   try {
     const session = { access_token:"local-admin-token",refresh_token:"local-refresh",expires_at:Math.floor(Date.now()/1000)+3600,user };
     await context.addCookies([{ name:"campusbite-staff",value:"base64-"+Buffer.from(JSON.stringify(session)).toString("base64url"),url:"http://127.0.0.1:3109" }]);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto("/admin/payment-test");
+    await expect(page).toHaveURL(/\/admin\/security$/);
+    const nav = page.getByRole("navigation", { name: "Admin navigation" });
+    await expect(nav.getByRole("link", { name: "Authenticator" })).toHaveAttribute("aria-current", "page");
+    await expect(nav.getByRole("link", { name: "Test payment" })).toBeDisabled();
+    await expect(page.getByRole("heading", { name: "Administrator verification" })).toBeVisible();
+    assured = true;
+    await page.reload();
+    await expect(nav.getByRole("link", { name: "Test payment" })).toHaveAttribute("href", "/admin/payment-test");
     for (const payment of ["pay_Authorized","pay_Captured"]) {
       const signature = createHmac("sha256","admin-payment-fixture").update("order_Fixture|"+payment).digest("hex");
       await page.route("https://checkout.razorpay.com/v1/checkout.js", route => route.fulfill({
