@@ -5,17 +5,19 @@ const storefronts = [
   ["campus-wraps", "Campus Wraps"],
   ["courtyard-tea", "Courtyard Tea"],
   ["garden-grill", "Garden Grill"],
+  ["block-41-kitchen", "Block 41 Kitchen"],
   ["rolling-kitchen", "The Rolling Kitchen"],
   ["chai-co", "Chai & Co"],
   ["punjab-plate", "Punjab Plate"],
   ["unclaimed", "Unclaimed Kitchen"],
 ].map(([slug, display_name]) => ({
-  slug, display_name, court: "unimall", location: "UniMall", opens: "09:00", closes: "20:00",
+  slug, display_name, court: slug === "block-41-kitchen" ? "block-41" : "unimall",
+  location: slug === "block-41-kitchen" ? "Near Block 41" : "UniMall", opens: "09:00", closes: "20:00",
   enabled: true, published: true, standing: "approved", capacity: 5, cuisine: "Campus food", photo: "",
 }));
 const approved = { applicant_id: "verified-owner", verified_at: "2026-11-01", status: "approved" };
 const applications = new Map([
-  ["campus-wraps", approved], ["courtyard-tea", approved], ["garden-grill", approved],
+  ["campus-wraps", approved], ["courtyard-tea", approved], ["garden-grill", approved], ["block-41-kitchen", approved],
   ["chai-co", { ...approved, verified_at: null }], ["punjab-plate", { ...approved, status: "submitted" }],
   ["unclaimed", { ...approved, applicant_id: null }],
 ]);
@@ -36,6 +38,11 @@ createServer((req, res) => {
   if (pathname === "/rest/v1/commerce_menu") return res.end(JSON.stringify(menu));
   if (pathname !== "/rest/v1/commerce_stalls") return res.writeHead(404).end("{}");
   const select = searchParams.get("select") ?? "";
+  if (select.includes("holding_minutes")) {
+    return res.writeHead(400).end(JSON.stringify({
+      code: "42703", message: "column commerce_stalls.holding_minutes does not exist",
+    }));
+  }
   const path = "vendor_shops.vendor_applications.";
   const visible = storefronts.filter(stall => {
     const app = applications.get(stall.slug);

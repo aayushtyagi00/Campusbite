@@ -12,7 +12,7 @@ test("the public vendor page offers applications while staff routes require sign
     await expect(page).toHaveURL(/\/vendor\/sign-in$/);
     await expect(page.getByRole("heading", { name: "Vendor sign in" })).toBeVisible();
   }
-  for (const path of ["/admin", "/admin/access", "/admin/applications", "/admin/refunds"]) {
+  for (const path of ["/admin", "/admin/access", "/admin/applications", "/admin/refunds", "/admin/security"]) {
     await page.goto(path);
     await expect(page).toHaveURL(/\/admin\/sign-in$/);
     await expect(page.getByRole("heading", { name: "Admin sign in" })).toBeVisible();
@@ -150,13 +150,14 @@ test("laptop shoppers can browse and check out using the desktop layout", async 
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1280);
 });
 
-test("food court selection filters vendors and persists across pages", async ({ page }) => {
+test("food court selection shows approved vendors on the older catalog schema and persists across pages", async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/");
   const slider = page.getByRole("region", { name: "Featured campus vendors" });
   await expect(slider.getByText("Campus Wraps")).toBeVisible();
   await slider.getByRole("button", { name: "Next vendor" }).click();
   await expect(slider.getByText("Courtyard Tea")).toBeVisible();
+  await expect(page.getByRole("link", { name: /Block 41 Kitchen/ })).toHaveCount(0);
 
   const select = page.getByRole("banner").getByRole("button", { name: /Select Food Court/ });
   await select.click();
@@ -166,12 +167,20 @@ test("food court selection filters vendors and persists across pages", async ({ 
     await expect(picker.getByRole("button", { name, exact: true })).toBeVisible();
   }
   await picker.getByRole("button", { name: "Near Block 41" }).click();
-  await expect(page.getByRole("heading", { name: "No vendors listed at this food court yet" })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Block 41 Kitchen/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /Campus Wraps/ })).toHaveCount(0);
   await page.getByRole("navigation", { name: "Main navigation" }).getByRole("link", { name: "Order Online" }).click();
   await expect(page).toHaveURL(/\/order-online$/);
   await page.reload();
   await expect(select).toContainText("Near Block 41");
+  await expect(page.getByRole("heading", { name: "Choose a vendor (1)" })).toBeVisible();
+  await page.getByRole("link", { name: /Block 41 Kitchen/ }).click();
+  await expect(page.getByRole("heading", { name: "Block 41 Kitchen" })).toBeVisible();
+  await page.goto("/order-online");
+  await select.click();
+  await picker.getByRole("button", { name: "Near Block 2 - CC" }).click();
   await expect(page.getByRole("heading", { name: "Choose a vendor (0)" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "No vendors listed at this food court yet" })).toBeVisible();
   await page.getByRole("button", { name: "Show UniMall vendors" }).click();
   await expect(page.getByRole("heading", { name: "Choose a vendor (3)" })).toBeVisible();
 });

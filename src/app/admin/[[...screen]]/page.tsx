@@ -36,8 +36,11 @@ export default async function Page({ params, searchParams }: {
 }) {
   const { screen = [] } = await params;
   const session = await ownerSession();
-  if (session && screen.length === 1 && screen[0] === "security")
-    return <main className="narrow transaction-page"><AdminMfa /></main>;
+  if (session && screen.length === 1 && screen[0] === "security") {
+    return <OpsShell area="admin" path="/admin/security" email={session.email} verificationRequired={!session.assured}>
+      <AdminMfa verificationRequired={!session.assured} />
+    </OpsShell>;
+  }
   if (session && !session.assured) redirect("/admin/security");
   if (screen.length === 1 && screen[0] === "sign-in") {
     if (session) redirect("/admin");

@@ -14,6 +14,7 @@ function fixtureToken(user: string, session: string, aal: string) {
 }
 
 test("admin sign-in verifies the Google mailbox and requires the authenticator before loading admin data", async ({ page, context }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
   const userId = randomUUID(), sessionId = randomUUID(), factorId = randomUUID();
   const user = { id: userId, email: "tyagiaayush3030@gmail.com", email_confirmed_at: new Date().toISOString(),
     factors: [] as { id: string; status: string; factor_type: string }[] };
@@ -71,6 +72,9 @@ test("admin sign-in verifies the Google mailbox and requires the authenticator b
     googleToken = "google-owner-fixture";
     await googleLogin();
     await expect(page.getByRole("heading", { name: "Administrator verification" })).toBeVisible();
+    const navigation = page.getByRole("navigation", { name: "Admin navigation" });
+    await expect(navigation.getByRole("link", { name: "Authenticator" })).toHaveAttribute("aria-current", "page");
+    await expect(navigation.getByRole("link", { name: "Current Vendors" })).toBeDisabled();
     expect(registered).toBe(true);
     await page.goto("/admin/access");
     await expect(page).toHaveURL(/\/admin\/security$/);
@@ -81,6 +85,9 @@ test("admin sign-in verifies the Google mailbox and requires the authenticator b
     await page.getByRole("button", { name: "Verify code" }).click();
     await expect(page.getByRole("heading", { name: "CampusBite Admin" })).toBeVisible();
     expect(adminReads).toBeGreaterThan(0);
+    await navigation.getByRole("link", { name: "Authenticator" }).click();
+    await expect(navigation.getByRole("link", { name: "Current Vendors" })).toHaveAttribute("href", "/admin/vendors");
+    await expect(navigation.getByRole("link", { name: "Authenticator" })).toHaveAttribute("aria-current", "page");
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page).toHaveURL(/\/admin\/sign-in$/);
     expect(registered).toBe(false);
