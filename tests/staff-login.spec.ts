@@ -21,6 +21,9 @@ test("admin sign-in verifies the Google mailbox and requires the authenticator b
   const first = fixtureToken(userId, sessionId, "aal1"), second = fixtureToken(userId, sessionId, "aal2");
   const session = (access_token: string) => ({ access_token, user, token_type: "bearer", refresh_token: "fixture-refresh", expires_in: 3600 });
   let googleToken = "google-other-fixture", registered = false, verified = false, adminReads = 0;
+  let allowVerification = false;
+  let finishVerification!: () => void;
+  const verificationGate = new Promise<void>(resolve => { finishVerification = resolve; });
   const fixture = createServer(async (req, res) => {
     const path = new URL(req.url!, "http://localhost").pathname;
     let raw = "";
@@ -38,13 +41,19 @@ test("admin sign-in verifies the Google mailbox and requires the authenticator b
     }
     if (path === "/rest/v1/rpc/campusbite_owner_state") return res.end(JSON.stringify(
       registered ? (verified && req.headers.authorization === "Bearer " + second ? "granted" : "challenge") : "denied"));
-    if (path === "/rest/v1/rpc/campusbite_consume_attempt") return res.end("true");
+    if (path === "/rest/v1/rpc/campusbite_consume_attempt")
+      return res.end(JSON.stringify(body.p_bucket !== "admin-totp-verify" || allowVerification));
     if (path === "/auth/v1/factors" && req.method === "POST" && registered) {
       user.factors = [{ id: factorId, status: "unverified", factor_type: "totp" }];
       return res.end(JSON.stringify({ id: factorId, type: "totp", totp: { secret: "FIXTURESETUPKEY", qr_code: "fixture" } }));
     }
     if (path === "/auth/v1/factors/" + factorId + "/challenge") return res.end('{"id":"fixture-challenge","type":"totp"}');
+    if (path === "/auth/v1/factors/" + factorId + "/verify" && body.code === "000000") {
+      res.setHeader("x-supabase-api-version", "2024-01-01");
+      return res.writeHead(422).end(JSON.stringify({ code: "mfa_verification_failed", msg: "Invalid TOTP code" }));
+    }
     if (path === "/auth/v1/factors/" + factorId + "/verify" && body.challenge_id === "fixture-challenge" && body.code === "123456") {
+      await verificationGate;
       verified = true;
       user.factors[0].status = "verified";
       return res.end(JSON.stringify(session(second)));
@@ -81,11 +90,20 @@ test("admin sign-in verifies the Google mailbox and requires the authenticator b
     expect(adminReads).toBe(0);
     await page.getByRole("button", { name: "Use authenticator app" }).click();
     await expect(page.getByText("FIXTURESETUPKEY")).toBeVisible();
+    await page.getByLabel("Authenticator code").fill("000000");
+    await page.getByRole("button", { name: "Verify code" }).click();
+    await expect(page.getByRole("status")).toContainText("15-minute window");
+    allowVerification = true;
+    await page.getByRole("button", { name: "Verify code" }).click();
+    await expect(page.getByRole("status")).toContainText("Code not accepted");
     await page.getByLabel("Authenticator code").fill("123456");
     await page.getByRole("button", { name: "Verify code" }).click();
+    await expect(page.getByRole("button", { name: "Verifying code…" })).toBeDisabled();
+    finishVerification();
     await expect(page.getByRole("heading", { name: "CampusBite Admin" })).toBeVisible();
     expect(adminReads).toBeGreaterThan(0);
     await navigation.getByRole("link", { name: "Authenticator" }).click();
+    await expect(page.getByText("Your authenticator is verified for this session.")).toBeVisible();
     await expect(navigation.getByRole("link", { name: "Current Vendors" })).toHaveAttribute("href", "/admin/vendors");
     await expect(navigation.getByRole("link", { name: "Authenticator" })).toHaveAttribute("aria-current", "page");
     await page.getByRole("button", { name: "Sign out" }).click();
@@ -94,6 +112,7 @@ test("admin sign-in verifies the Google mailbox and requires the authenticator b
     await page.goto("/admin/access");
     await expect(page).toHaveURL(/\/admin\/sign-in$/);
   } finally {
+    finishVerification();
     fixture.closeAllConnections();
     await new Promise<void>(resolve => fixture.close(() => resolve()));
   }

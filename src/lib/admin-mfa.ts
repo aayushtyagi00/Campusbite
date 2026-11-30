@@ -1,6 +1,5 @@
 "use server";
 
-import { redirect } from "next/navigation";
 import { allowAttempt, ownerSession } from "./staff/access";
 import { staffService } from "./staff/supabase";
 
@@ -28,9 +27,14 @@ export async function verifyAdminMfa(factor:string,code:string) {
   if (typeof factor!=="string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(factor) ||
       typeof code!=="string" || !/^[0-9]{6}$/.test(code)) return "Enter a six-digit authenticator code.";
   const service=staffService();
-  if (!service || !await allowAttempt(service,"admin-totp-verify",admin.email,8,900))
-    return "Verification is temporarily unavailable. Try again later.";
+  const allowed = service && await allowAttempt(service, "admin-totp-verify", admin.email, 8, 900);
+  if (allowed === false)
+    return "Too many attempts. Try again after the 15-minute window ends, using a fresh CampusBite code.";
+  if (!allowed) return "The verification service is temporarily unavailable. Please try again later.";
   const result=await admin.client.auth.mfa.challengeAndVerify({factorId:factor,code});
-  if (result.error) return "Verification failed. Enter the current code.";
-  redirect("/admin");
+  if (result.error?.status === 429) return "The authenticator service is limiting requests. Wait a few minutes before trying again.";
+  if (result.error?.code === "mfa_verification_failed" || result.error?.code === "mfa_challenge_expired")
+    return "Code not accepted. Check that your phone uses automatic date and time, then enter the next code from your CampusBite entry.";
+  if (result.error) return "Could not complete verification. Refresh this page and try again.";
+  return null;
 }
