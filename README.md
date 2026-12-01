@@ -4,12 +4,14 @@ Mobile-first scheduled food pickup for LPU. CampusBite has a local preview and a
 
 ## Run locally
 
-Requires Node.js 22 or newer.
+Requires Node.js 22.13 or newer.
 
 ```sh
 npm ci
 npm run dev
 ```
+
+Run `npm run lint`, `npm run typecheck`, and `npm run test:policies` before opening a change. To verify a production build locally, set `CAMPUSBITE_ALLOW_LOCAL_HTTP=1` and configure the portal origins and Supabase redirect URLs for the loopback address used by `npm run start`.
 
 | Interface | Local route | Workflows |
 | --- | --- | --- |
@@ -20,7 +22,7 @@ npm run dev
 
 Anyone can create a public ordering account at `/sign-in`. Vendors use Google or email and password at `/vendor/sign-in` and need an active role in their shop. The admin portal requires the owner's verified Google account and an authenticator code.
 
-Student accounts, recovery, and order history use Supabase. Both modes list published storefronts linked to an approved application from an authenticated vendor with a verified email. Preview mode disables checkout.
+Student accounts, recovery, and order history use Supabase. Both modes list published storefronts linked to an approved application from an authenticated vendor with a verified email. Shops added directly in Access Management can save draft storefronts. To publish one, approve the vendor's application and select that existing shop when linking it. Preview mode disables checkout.
 
 Home reviews use Supabase shared storage after applying `202611240001_public_reviews.sql`. Live and Vercel deployments require the commerce Supabase connection for reviews. Existing review files in `.data/reviews` (or `CAMPUSBITE_REVIEW_DIR`) remain visible on instances with access to that directory. A standalone preview without Supabase saves at most one review per minute to its local directory. Database-backed submissions allow six reviews per network per ten minutes and 180 site-wide per hour.
 
@@ -30,7 +32,7 @@ On Vercel, network rate limits use the platform’s `x-vercel-forwarded-for` hea
 
 For self-hosting, restrict origin access to your trusted ingress before setting `CAMPUSBITE_TRUSTED_PROXY_HEADER`. Choose `cf-connecting-ip` or `x-real-ip` only if the ingress overwrites that header with the observed client address. For `x-forwarded-for`, the ingress must append its observed peer or rebuild the chain. Set `CAMPUSBITE_TRUSTED_PROXY_CIDRS` to the comma-separated ranges of additional trusted proxy hops. The app reads from the right and stops at the first address outside those ranges. An empty range list selects the rightmost address. Restart the app after changing these settings.
 
-With no trusted address, login and signup retain their per-email quotas, recovery counts attempts per mailbox, and verified reviews retain the site-wide quota. Pickup polling then allows 1,800 requests per minute per published, approved shop.
+Requests with no trusted address use shared fallback quotas in addition to any per-email or site-wide limits. Recovery applies its challenge threshold across those requests. Pickup availability allows 120 requests per minute across unidentified clients, including requests for unknown stalls. The storefront directory checks pickup availability on load. Checkout continues to refresh it every ten seconds.
 
 Before enabling live orders, apply the reviews migration in staging, publish a review there, and verify it from a second browser. Rehearse a Razorpay Test Mode capture and refund with the scheduled worker running, then check the payment journal. Razorpay disputes require merchant follow-up in the provider dashboard. Verify who receives dispute alerts and who handles account-deletion requests sent to the support address. Confirm the production backup can be restored to an isolated database.
 
@@ -40,21 +42,24 @@ Apply `202611240003_payment_integrity.sql`, `202611240004_vendor_access.sql`, an
 
 Live commerce and Vercel production deployments require both Turnstile keys for student signup and public reviews. Include the student hostname in the widget settings. Both forms verify the hostname and action before consuming submission quotas. Local preview can run with both keys blank.
 
+Run `npm run preflight` with the target environment variables before deploying. The production Vercel build runs the check automatically. Apply the December 1 recovery, pickup and vendor visibility, and refund reference migrations in filename order after the existing migrations. Use the production project's migration history to identify any earlier unapplied files.
+
 ## Production sign-in on Vercel
 
 Set `CAMPUSBITE_MODE=live` and `CAMPUSBITE_STAFF_ORIGIN=https://campusbite-lpu.vercel.app` in the Production environment, then redeploy. Leave the student origin and student project overrides empty for this shared deployment. In Supabase Authentication → URL Configuration, set Site URL to `https://campusbite-lpu.vercel.app` and add these exact Redirect URLs:
 
 - `https://campusbite-lpu.vercel.app/auth/student/callback`
+- `https://campusbite-lpu.vercel.app/auth/student/callback?flow=confirm`
 - `https://campusbite-lpu.vercel.app/auth/staff/callback`
 - `https://campusbite-lpu.vercel.app/recovery/*` (one recovery attempt ID)
 
-In the student Auth project, use the [student recovery email template](supabase/templates/student-recovery.html) under **Authentication → Email Templates → Reset password**. It includes both the recovery button and the code. Keep the numeric code in the staff password setup template. Vendor applicants use the student Auth project to verify a contact email. Include `{{ .Token }}` in both its Confirm signup and Magic Link templates. Google Cloud's authorized redirect URI is the Supabase provider callback displayed in the Google provider settings.
+In the student Auth project, install the [Confirm signup template](supabase/templates/confirm-signup.html) and the [Reset password template](supabase/templates/student-recovery.html) under **Authentication → Email Templates**. The updated confirmation link works in another browser. Keep the numeric code in the Magic Link template for applications and staff password setup. Google Cloud's authorized redirect URI is the Supabase provider callback displayed in the Google provider settings.
 
 ### Roll out student accounts and recovery
 
 1. Apply [student recovery](supabase/migrations/202611200004_student_recovery.sql) once in the **commerce database** used by `SUPABASE_URL`. Profile names and notification choices are saved on each student's own Supabase Auth account. Existing students can set their display name from **Account**.
 2. Add the recovery redirect pattern above and install the recovery email template in the **student Auth project**. Set the email OTP expiration to one hour or less and retain the provider's rate limits. Application counters cover requests through CampusBite. Supabase also enforces its own limits for direct Auth requests.
-3. Create a Cloudflare Turnstile widget for the student site hostname. Add its public key as `TURNSTILE_SITE_KEY` and its secret as `TURNSTILE_SECRET_KEY` in the deployment environment. Recovery requires a verified challenge from the twentieth request in an hour for the same trusted address, or the same mailbox when the address is unavailable.
+3. Create a Cloudflare Turnstile widget for the student site hostname. Add its public key as `TURNSTILE_SITE_KEY` and its secret as `TURNSTILE_SECRET_KEY` in the deployment environment. Recovery requires a verified challenge from the twentieth request in an hour for the same trusted address or across the shared quota when the address is unavailable.
 4. With a test student, open **Account**, update the display name and notification choices, then reload. Order and refund alerts appear as changes arrive while **My Orders** is open. For recovery, request an email and use the link in a different browser. Repeat with a fresh email to check the code path. Both paths ask for the new password twice and return a sign-in link after success.
 
 ## Verify

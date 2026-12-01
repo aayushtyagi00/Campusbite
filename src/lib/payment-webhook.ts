@@ -1,4 +1,5 @@
 import "server-only";
+import { revalidateTag } from "next/cache";
 import { commerceDb } from "./commerce";
 import { razorpay, verifiedCapture } from "./razorpay";
 
@@ -37,12 +38,10 @@ async function apply(event:Event) {
   const result = await db.rpc("commerce_apply_razorpay_event", {
     event_id: event.event_id, kind, payment_id: payment, gateway_order: capture ? event.gateway_order! : null,
     amount, currency: "INR", key_mode: event.mode,
+    ...(!capture && { refund_reference: event.refund_id }),
   });
   if (result.error || result.data !== true) throw new Error("Event requires reconciliation");
-  if (!capture) {
-    const saved=await db.from("commerce_orders").update({provider_refund:event.refund_id!,refund_error:null}).eq("provider_payment",payment);
-    if (saved.error) throw saved.error;
-  }
+  revalidateTag("campusbite-storefronts", { expire: 0 });
 }
 
 export async function processPaymentWebhook(event:Event) {

@@ -1,6 +1,7 @@
 import "server-only";
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from "node:crypto";
 import { cookies } from "next/headers";
+import { portalOrigin } from "./auth-redirect";
 
 const cookieName = "campusbite-recovery";
 type Grant = { attempt: string; proof: string; expires: number };
@@ -13,7 +14,7 @@ export function recoveryHash(kind: string, value: string) {
 
 const cookieKey = () => Buffer.from(recoveryHash("encryption", "v1"), "hex");
 const options = { httpOnly: true, sameSite: "strict" as const, path: "/recovery",
-  secure: process.env.NODE_ENV === "production" };
+  secure: portalOrigin("student")?.startsWith("https:") ?? process.env.NODE_ENV === "production" };
 
 export function sealRecoveryValue(plaintext: string) {
   const iv = randomBytes(12);

@@ -3,8 +3,11 @@
   "private": true,
   "scripts": {
     "dev": "next dev --webpack --hostname 127.0.0.1",
+    "prebuild": "node scripts/check-deployment.mjs --vercel-build",
     "build": "next build --webpack",
-    "start": "next start --hostname 127.0.0.1",
+    "start": "node scripts/start.mjs",
+    "preflight": "node scripts/check-deployment.mjs",
+    "lint": "eslint src scripts next.config.ts playwright.config.ts",
     "typecheck": "tsc --noEmit",
     "test:policies": "node --test tests/staff-access.test.mjs tests/commerce.test.mjs tests/vendor-onboarding.test.mjs tests/student-recovery.test.mjs",
     "test:e2e": "playwright test"
@@ -13,7 +16,6 @@
     "@fontsource-variable/dm-sans": "^5.2.0",
     "@supabase/ssr": "^0.12.7",
     "@supabase/supabase-js": "^2.119.0",
-    "@types/web-push": "^3.6.4",
     "lucide-react": "^0.577.0",
     "next": "^16.2.0",
     "react": "^19.2.0",
@@ -23,13 +25,20 @@
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.16",
+    "@eslint/js": "^10.0.0",
+    "@next/eslint-plugin-next": "16.4.6",
     "@playwright/test": "^1.65.1",
     "@tailwindcss/postcss": "^4.2.0",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "@types/web-push": "^3.6.4",
+    "eslint": "^10.0.0",
+    "eslint-plugin-react-hooks": "^7.1.0",
+    "globals": "^17.0.0",
     "postcss": "^8.5.0",
     "tailwindcss": "^4.2.0",
-    "typescript": "^5.9.0"
+    "typescript": "^5.9.0",
+    "typescript-eslint": "^8.74.0"
   }
 }

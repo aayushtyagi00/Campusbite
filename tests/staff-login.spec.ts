@@ -16,8 +16,9 @@ function fixtureToken(user: string, session: string, aal: string) {
 test("admin sign-in verifies the Google mailbox and requires the authenticator before loading admin data", async ({ page, context }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
   const userId = randomUUID(), sessionId = randomUUID(), factorId = randomUUID();
+  const staleFactor = randomUUID();
   const user = { id: userId, email: "tyagiaayush3030@gmail.com", email_confirmed_at: new Date().toISOString(),
-    factors: [] as { id: string; status: string; factor_type: string }[] };
+    factors: [{ id: staleFactor, status: "unverified", factor_type: "totp", created_at: new Date(Date.now() - 1_800_000).toISOString() }] };
   const first = fixtureToken(userId, sessionId, "aal1"), second = fixtureToken(userId, sessionId, "aal2");
   const session = (access_token: string) => ({ access_token, user, token_type: "bearer", refresh_token: "fixture-refresh", expires_in: 3600 });
   let googleToken = "google-other-fixture", registered = false, verified = false, adminReads = 0;
@@ -39,8 +40,13 @@ test("admin sign-in verifies the Google mailbox and requires the authenticator b
     if (path === "/rest/v1/rpc/campusbite_owner_state") return res.end(JSON.stringify(
       registered ? (verified && req.headers.authorization === "Bearer " + second ? "granted" : "challenge") : "denied"));
     if (path === "/rest/v1/rpc/campusbite_consume_attempt") return res.end("true");
+    if (path === "/auth/v1/factors/" + staleFactor && req.method === "DELETE") {
+      user.factors = user.factors.filter(factor => factor.id !== staleFactor);
+      return res.end(JSON.stringify({ id: staleFactor }));
+    }
     if (path === "/auth/v1/factors" && req.method === "POST" && registered) {
-      user.factors = [{ id: factorId, status: "unverified", factor_type: "totp" }];
+      if (user.factors.some(factor => factor.id === staleFactor)) return res.writeHead(422).end("{}");
+      user.factors = [{ id: factorId, status: "unverified", factor_type: "totp", created_at: new Date().toISOString() }];
       return res.end(JSON.stringify({ id: factorId, type: "totp", totp: { secret: "FIXTURESETUPKEY", qr_code: "fixture" } }));
     }
     if (path === "/auth/v1/factors/" + factorId + "/challenge") return res.end('{"id":"fixture-challenge","type":"totp"}');

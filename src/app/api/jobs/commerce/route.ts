@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from "node:crypto";
+import { revalidateTag } from "next/cache";
 import { commerceDb } from "@/lib/commerce";
 import { paymentSettings, providerPayment, razorpay } from "@/lib/razorpay";
 import { liveCommerce } from "@/lib/student-auth";
@@ -26,6 +27,8 @@ export async function POST(request: Request) {
     if (expired.error) throw expired.error;
     const jobs = await db.rpc("commerce_refund_jobs");
     if (jobs.error) throw jobs.error;
+    // Claiming refund jobs can expire awaiting orders and release their stock.
+    if (jobs.data.length) revalidateTag("campusbite-storefronts", { expire: 0 });
     const results = await Promise.allSettled((jobs.data as RefundJob[]).map(async job => {
       if (!providerPayment.test(job.payment)) throw new Error("Invalid payment reference");
       const path = "/payments/" + job.payment + "/refund";
@@ -38,10 +41,10 @@ export async function POST(request: Request) {
       }
       const result = await db.rpc("commerce_record_refund", {
         payment: job.payment, amount: job.amount, outcome: refund.status === "processed" ? "Succeeded" : "Pending",
+        refund_reference: refund.id,
       });
       if (result.error) throw result.error;
-      const reference = await db.from("commerce_orders").update({provider_refund:refund.id,refund_error:null}).eq("id",job.id);
-      if (reference.error) throw reference.error;
+      if (result.data === true && refund.status === "processed") revalidateTag("campusbite-storefronts", { expire: 0 });
       if (result.data !== true) {
         const { data, error } = await db.from("commerce_orders").select("refund").eq("id",job.id).single();
         if (error || data?.refund !== "Succeeded") throw new Error("Refund requires reconciliation");

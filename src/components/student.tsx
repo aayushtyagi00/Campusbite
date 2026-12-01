@@ -136,8 +136,10 @@ function StallCard({ stall, now }: { stall: Stall; now: number }) {
   const data = usePreview();
   const menu = data.products.filter(item => item.stall === stall.id && !item.archived && !item.soldOut);
   const fastest = menu.reduce<Product | undefined>((item, candidate) => !item || candidate.prep < item.prep ? candidate : item, undefined);
-  const quote = usePickupAvailability(data.live && fastest && !stall.paused ? JSON.stringify({stall:stall.id,items:[{id:fastest.id,qty:1,price:fastest.price}]}) : null,0);
-  const firstSlot = data.live ? quote?.slots.find(slot => slot.start > now) : now && fastest && !data.orderingPaused ? pickupSlots(stall, [{ prep: fastest.prep, qty: 1 }], data.orders, now)[0] : undefined;
+  const quote = usePickupAvailability(data.live && fastest && !stall.paused && !data.orderingPaused
+    ? JSON.stringify({stall:stall.id,items:[{id:fastest.id,qty:1,price:fastest.price}]}) : null, 0, false);
+  const firstSlot = data.orderingPaused ? undefined : data.live ? quote?.slots.find(slot => slot.start > now)
+    : now && fastest ? pickupSlots(stall, [{ prep: fastest.prep, qty: 1 }], data.orders, now)[0] : undefined;
   const price = menu.length ? Math.min(...menu.map(item => item.price)) : null;
   return <Link className="stall-card" href={`/stalls/${stall.id}`}>
     <div className="stall-image"><Photo name={stall.photo} /><span className="stall-location">{stall.location.split(" · ")[0]}</span>

@@ -22,12 +22,12 @@ export async function registerPush(audience:"student"|"vendor"|"admin", shop:str
   let order_alerts=true, refund_alerts=true;
   let student_id=null, email=null, shop_id=null, staff_session_id=null;
   if (audience==="student") {
-    const user=await studentIdentity();
+    const user=await studentIdentity(true);
     if (!user) return false;
     student_id=user.id;
     order_alerts=user.profile.orderAlerts; refund_alerts=user.profile.refundAlerts;
   } else if (audience==="admin" || audience==="vendor") {
-    const user=audience==="admin" ? await adminSession() : await vendorSession();
+    const user=audience==="admin" ? await adminSession(true) : await vendorSession(true);
     if (!user) return false;
     const {data,error}=await user.client.auth.getClaims();
     if (error || !data?.claims.session_id) return false;

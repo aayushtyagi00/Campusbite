@@ -19,7 +19,7 @@ export async function verifyChallenge(token: unknown, origin: string, action: Ac
 
 export async function publicFormVerified(token: unknown, action: "student-signup" | "public-review") {
   if (!process.env.TURNSTILE_SITE_KEY && !process.env.TURNSTILE_SECRET_KEY &&
-    process.env.CAMPUSBITE_MODE !== "live" && process.env.VERCEL_ENV !== "production") return true;
+    process.env.CAMPUSBITE_MODE !== "live" && !(process.env.VERCEL === "1" && process.env.VERCEL_ENV === "production")) return true;
   const origin = portalOrigin("student");
   if (!origin || !process.env.TURNSTILE_SITE_KEY?.trim() || !process.env.TURNSTILE_SECRET_KEY?.trim()) return null;
   return verifyChallenge(token, origin, action);

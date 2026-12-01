@@ -10,13 +10,15 @@ import { Back, Notice } from "./ui";
 
 type Operation = Parameters<typeof studentAuth>[0];
 
-export function LiveStudentAccount({ section, email, profile, returnTo, googleError, deviceLogout, siteKey }: {
-  section: string; email?: string; profile?: StudentProfile; returnTo?: string; googleError?: boolean; deviceLogout?: boolean; siteKey?: string;
+export function LiveStudentAccount({ section, email, profile, returnTo, googleError, confirmationError, deviceLogout, siteKey }: {
+  section: string; email?: string; profile?: StudentProfile; returnTo?: string; googleError?: boolean;
+  confirmationError?: boolean; deviceLogout?: boolean; siteKey?: string;
 }) {
   const [step, setStep] = useState<Operation>("sign-in");
   const [address, setAddress] = useState("");
   const [message, setMessage] = useState(deviceLogout ? "Signed out on this device. The provider could not confirm session revocation."
-    : googleError ? "Google sign-in could not be completed." : "");
+    : googleError ? "Google sign-in could not be completed."
+    : confirmationError ? "This email confirmation link could not be used. Use the verification code in the original browser or request a new email." : "");
   const [pending, setPending] = useState(false);
   const [challengeVersion, setChallengeVersion] = useState(0);
   async function run(operation: Operation, form = new FormData()) {

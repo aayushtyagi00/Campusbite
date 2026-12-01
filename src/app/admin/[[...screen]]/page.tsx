@@ -53,7 +53,12 @@ export default async function Page({ params, searchParams }: {
   if (section==="refunds") redirect("/admin/orders?view=refunds");
   if (["overview", "settings"].includes(section)) redirect("/admin");
   const { client, email } = session;
-  if (section === "finance") return <OpsShell area="admin" path="/admin/finance" email={email}><AdminFinance page={pageNumber((await searchParams).page)} /></OpsShell>;
+  if (section === "finance") {
+    const query = await searchParams;
+    return <OpsShell area="admin" path="/admin/finance" email={email}>
+      <AdminFinance journalPage={pageNumber(query.journalPage ?? query.page)} webhookPage={pageNumber(query.webhookPage)} />
+    </OpsShell>;
+  }
   if (section === "payment-test") return <OpsShell area="admin" path="/admin/payment-test" email={email}>
     <AdminPaymentTest configured={Boolean(adminTestCredentials())} />
   </OpsShell>;

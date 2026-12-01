@@ -25,8 +25,9 @@ export async function requestRecovery(address: string, challengeToken = ""): Pro
     const email = address.trim().toLowerCase();
     const network = await requestNetwork();
     const passed = typeof challengeToken === "string" && !!challengeToken && await verifyChallenge(challengeToken, settings.origin, "student-recovery");
-    const { data, error } = await commerceDb().rpc("student_request_recovery", {
-      email_hash: emailKey(email), ip_hash: network ? recoveryHash("ip", network) : recoveryHash("network-unavailable/email", email),
+    const db = commerceDb();
+    const { data, error } = await db.rpc("student_prepare_recovery", {
+      email_hash: emailKey(email), ip_hash: network ? recoveryHash("ip", network) : recoveryHash("network-unavailable", "shared"),
       challenge_passed: passed,
     });
     if (error || !data) return { error: unavailable };
@@ -38,6 +39,10 @@ export async function requestRecovery(address: string, challengeToken = ""): Pro
     });
     if (sent.error && (sent.error.status === 429 || !sent.error.status || sent.error.status >= 500))
       return { error: "Email delivery is temporarily unavailable. Try again after the countdown.", wait: data.wait };
+    if (!sent.error) {
+      const activated = await db.rpc("student_activate_recovery", { attempt: data.attempt });
+      if (activated.error || !activated.data) return { error: unavailable, wait: data.wait };
+    }
     return { attempt: data.attempt, wait: data.wait };
   } catch { return { error: unavailable }; }
 }
@@ -74,7 +79,7 @@ export async function verifyStudentRecovery(attempt: string, method: "link" | "c
       sealed_token: access ? sealRecoveryValue(access) : null });
     if (finished.error || transient) return { error: unavailable };
     if (finished.data === "locked") return { error: locked };
-    if (finished.data !== "verified") return { error: "This code or link is invalid, expired, or already used." };
+    if (finished.data !== "verified") return { error: expired };
     await saveRecoveryGrant({ attempt, proof, expires: Date.now() + 600_000 });
     return { verified: true };
   } catch { return { error: unavailable }; }

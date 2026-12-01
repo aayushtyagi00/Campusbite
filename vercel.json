@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "routes": [
+    {
+      "src": "/.*",
+      "methods": ["TRACE"],
+      "status": 405,
+      "headers": { "Cache-Control": "no-store" }
+    }
+  ]
+}

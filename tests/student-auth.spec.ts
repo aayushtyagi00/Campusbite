@@ -8,7 +8,15 @@ test("public requests have browser protections and bounded bodies", async ({ req
   const page = await request.get("/auth/student/callback", { maxRedirects: 0 });
   expect(page.headers()["x-content-type-options"]).toBe("nosniff");
   const home = await request.get("http://127.0.0.1:3108/");
-  expect(home.headers()["content-security-policy"]).toContain("frame-ancestors 'none'");
+  const policy = home.headers()["content-security-policy"];
+  expect(policy).toContain("frame-ancestors 'none'");
+  expect(policy).toContain("default-src 'self'");
+  expect(policy).toContain("form-action 'self'");
+  const nonce = /'nonce-([^']+)'/.exec(policy)?.[1];
+  expect(nonce).toBeTruthy();
+  expect(await home.text()).toContain(`nonce="${nonce}"`);
+  expect((await request.get("http://127.0.0.1:3108/")).headers()["content-security-policy"]).not.toBe(policy);
+  expect((await request.fetch("/", { method: "TRACE" })).status()).toBe(405);
   for (const path of ["/api/reviews", "/api/pickup-availability"]) {
     const response = await request.post(path, { data: { comment: "a".repeat(8192) } });
     expect(response.status()).toBe(413);
@@ -47,8 +55,9 @@ test("reviews verify the challenge before charging the client and site quotas", 
     expect((await request.post("/api/reviews", { headers, data })).status()).toBe(201);
     expect((await request.post("/api/reviews", { headers: { "x-real-ip": "192.0.2.2" }, data })).status()).toBe(201);
     expect((await request.post("/api/reviews", { data })).status()).toBe(201);
-    expect(calls.map(c=>c.p_bucket)).toEqual(["public-reviews-network","public-reviews-total","public-reviews-network","public-reviews-total","public-reviews-total"]);
+    expect(calls.map(c=>c.p_bucket)).toEqual(["public-reviews-network","public-reviews-total","public-reviews-network","public-reviews-total","public-reviews-network","public-reviews-total"]);
     expect(calls[0].p_key_hash).not.toBe(calls[2].p_key_hash);
+    expect(calls[4].p_key_hash).not.toBe(calls[0].p_key_hash);
     granted = false;
     expect((await request.post("/api/reviews", { headers, data })).status()).toBe(429);
     expect(writes).toBe(3);
@@ -159,7 +168,7 @@ test("a signed capture webhook verifies the provider payment before recording it
       expect(response.status()).toBe(suffix==="Split" ? 204 : 202);
     }
     expect(events.slice(1)).toEqual([{event_id:"entity:test:refund.processed:rfnd_Split",kind:"refund.processed",
-      payment_id:"pay_Split",gateway_order:null,amount:100,currency:"INR",key_mode:"test"}]);
+      payment_id:"pay_Split",gateway_order:null,amount:100,currency:"INR",key_mode:"test",refund_reference:"rfnd_Split"}]);
   } finally {
     await new Promise<void>(resolve => fixture.close(() => resolve()));
   }
@@ -229,17 +238,17 @@ test("admin test checkout confirms capture and distinguishes authorization", asy
   }
 });
 
-test("shared Supabase Auth uses the deployed student callback and remembers checkout", async ({ page, context }) => {
+test("shared Supabase Auth supports opt-in loopback in a production build and remembers checkout", async ({ page, context }) => {
   await page.route("http://127.0.0.1:3110/auth/v1/authorize**", route => route.fulfill({ body: "Test provider" }));
   await page.goto("/sign-in?returnTo=checkout");
   await page.getByRole("button", { name: "Continue with Google" }).click();
   await page.waitForURL("http://127.0.0.1:3110/auth/v1/authorize**");
   const query = new URL(page.url()).searchParams;
-  expect(query.get("redirect_to")).toBe("https://campusbite-lpu.vercel.app/auth/student/callback");
+  expect(query.get("redirect_to")).toBe("http://127.0.0.1:3109/auth/student/callback");
   expect(query.get("code_challenge")).toBeTruthy();
   const cookies = await context.cookies("http://127.0.0.1:3109/auth/student/callback");
   expect(cookies.find(cookie => cookie.name === "campusbite-student-return")).toMatchObject({
-    value: encodeURIComponent("/checkout"), httpOnly: true, secure: true, sameSite: "Lax",
+    value: encodeURIComponent("/checkout"), httpOnly: true, secure: false, sameSite: "Lax",
   });
   const provider = createServer((req, res) => {
     if (req.method !== "POST" || req.url !== "/auth/v1/token?grant_type=pkce") {
@@ -268,6 +277,105 @@ test("an incomplete student callback returns to sign-in on the same host", async
   expect(response.status()).toBe(303);
   expect(response.headers().location).toBe("/sign-in?error=google");
   expect(response.headers()["cache-control"]).toContain("no-store");
+  const confirmation = await request.get("/auth/student/callback?flow=confirm", { maxRedirects: 0 });
+  expect(confirmation.headers().location).toBe("/sign-in?error=confirm");
+});
+
+test("email confirmation works in a fresh browser without a PKCE cookie", async ({ request }) => {
+  const token = "f".repeat(64);
+  const provider = createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const body = JSON.parse(raw || "{}");
+    res.setHeader("Content-Type", "application/json");
+    if (req.url !== "/auth/v1/verify" || body.type !== "email" || body.token_hash !== token) return res.writeHead(400).end("{}");
+    return res.end(JSON.stringify({
+      access_token: "fixture-confirmed-access", refresh_token: "fixture-confirmed-refresh", token_type: "bearer",
+      expires_in: 3600, user: { id: "00000000-0000-4000-8000-000000000001", email: "student@example.test" },
+    }));
+  });
+  await new Promise<void>((resolve, reject) => provider.once("error", reject).listen(3110, "127.0.0.1", resolve));
+  try {
+    const response = await request.get("/auth/student/callback?flow=confirm&token_hash=" + token, { maxRedirects: 0 });
+    expect(response.status()).toBe(303);
+    expect(response.headers().location).toBe("/account");
+    expect(response.headers()["set-cookie"]).toContain("campusbite-student-auth");
+  } finally { await new Promise<void>(resolve => provider.close(() => resolve())); }
+});
+
+test("unidentified availability requests spend the shared quota before reading any stall", async ({ request }) => {
+  const quotas: { p_bucket: string; p_key_hash: string; p_limit: number }[] = [];
+  let catalogCalls = 0;
+  const fixture = createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    res.setHeader("Content-Type", "application/json");
+    if (req.url === "/rest/v1/rpc/campusbite_consume_attempt") {
+      quotas.push(JSON.parse(raw));
+      return res.end(quotas.length === 1 ? "true" : "false");
+    }
+    if (req.url === "/rest/v1/rpc/commerce_pickup_availability") {
+      catalogCalls++;
+      return res.end('{"slots":[],"message":"Shop unavailable"}');
+    }
+    return res.writeHead(404).end("{}");
+  });
+  await new Promise<void>((resolve, reject) => fixture.once("error", reject).listen(3110, "127.0.0.1", resolve));
+  try {
+    const items = [{ id: "fixture-item", qty: 1, price: 100 }];
+    expect((await request.post("/api/pickup-availability", { data: { stall: "unknown-one", items } })).status()).toBe(200);
+    expect((await request.post("/api/pickup-availability", { data: { stall: "unknown-two", items } })).status()).toBe(429);
+    expect(catalogCalls).toBe(1);
+    expect(quotas).toHaveLength(2);
+    expect(quotas[0]).toMatchObject({ p_bucket: "pickup-availability", p_limit: 120 });
+    expect(quotas[0].p_key_hash).toBe(quotas[1].p_key_hash);
+  } finally { await new Promise<void>(resolve => fixture.close(() => resolve())); }
+});
+
+test("the vendor landing page and pickup quote preserve a rotated student cookie", async ({ context, page }) => {
+  const user = { id: "00000000-0000-4000-8000-000000000081", email: "applicant@example.test", email_confirmed_at: "2026-11-19T00:00:00Z" };
+  const expired = { user, access_token: "expired-access", refresh_token: "initial-refresh",
+    expires_at: Math.floor(Date.now() / 1000) - 10, token_type: "bearer" };
+  let refreshes = 0;
+  const identities: unknown[] = [];
+  const fixture = createServer(async (req, res) => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    res.setHeader("Content-Type", "application/json");
+    if (req.url === "/auth/v1/token?grant_type=refresh_token" && JSON.parse(raw).refresh_token === expired.refresh_token) {
+      refreshes++;
+      return res.end(JSON.stringify({ ...expired, access_token: "fresh-access", refresh_token: "fresh-refresh",
+        expires_at: Math.floor(Date.now() / 1000) + 3600, expires_in: 3600 }));
+    }
+    if (req.url === "/auth/v1/user" && req.headers.authorization === "Bearer fresh-access") return res.end(JSON.stringify(user));
+    if (req.url === "/rest/v1/rpc/campusbite_consume_attempt") return res.end("true");
+    if (req.url === "/rest/v1/rpc/commerce_pickup_availability") {
+      identities.push(JSON.parse(raw).actor);
+      return res.end('{"slots":[]}');
+    }
+    return res.end("[]");
+  });
+  await new Promise<void>((resolve, reject) => fixture.once("error", reject).listen(3110, "127.0.0.1", resolve));
+  const resetCookie = () => context.addCookies([{ name: "campusbite-student-auth",
+    value: "base64-" + Buffer.from(JSON.stringify(expired)).toString("base64url"), url: "http://127.0.0.1:3109" }]);
+  const refreshToken = async () => {
+    const cookie = (await context.cookies()).find(item => item.name === "campusbite-student-auth");
+    return cookie && JSON.parse(Buffer.from(cookie.value.slice("base64-".length), "base64url").toString()).refresh_token;
+  };
+  try {
+    await resetCookie();
+    const vendorPage = await page.request.get("/vendor");
+    expect(vendorPage.ok()).toBe(true);
+    expect(await refreshToken()).toBe("fresh-refresh");
+    await resetCookie();
+    const response = await page.request.post("/api/pickup-availability", {
+      data: { stall: "test-shop", requestId: "00000000-0000-4000-8000-000000000082", items: [{ id: "tea", qty: 1, price: 100 }] },
+    });
+    expect(response.status()).toBe(200);
+    expect(await refreshToken()).toBe("fresh-refresh");
+    expect(identities).toEqual([user.id]);
+    expect(refreshes).toBe(2);
+  } finally { await new Promise<void>(resolve => fixture.close(() => resolve())); }
 });
 
 test("an applicant saves and reopens a draft, attaches a PDF, and submits the same application", async ({page, context}) => {
@@ -334,15 +442,23 @@ test("an applicant saves and reopens a draft, attaches a PDF, and submits the sa
   }
 });
 
-test("admin publishes a new shop from Current Vendors and its public menu opens", async ({ page, context }) => {
+test("a manual shop requires a verified application before it can publish and open in the catalog", async ({ page, context }) => {
   const shop = { id:"00000000-0000-4000-8000-000000000081", name:"Campus Dosa", created_at:"2026-11-19T00:00:00Z" };
   const user = { id:"00000000-0000-4000-8000-000000000082",email:"tyagiaayush3030@gmail.com",email_confirmed_at:shop.created_at };
   let listing: Record<string,unknown> | undefined;
+  let application: { id: string; shop_id: string; applicant_id: string; verified_at: string; status: string } | undefined;
+  let orderingPaused = false;
   const fixture = createServer(async (req,res) => {
     const url = new URL(req.url!,"http://localhost");
     res.setHeader("Content-Type","application/json");
     if (url.pathname === "/auth/v1/user") return res.end(JSON.stringify(user));
     if (url.pathname === "/rest/v1/rpc/campusbite_owner_state") return res.end('"granted"');
+    if (url.pathname === "/rest/v1/rpc/set_ordering_pause") {
+      let raw = "";
+      for await (const chunk of req) raw += chunk;
+      orderingPaused = JSON.parse(raw).value;
+      return res.end("null");
+    }
     if (url.pathname === "/rest/v1/rpc/save_vendor_storefront") {
       let raw="";
       for await (const chunk of req) raw+=chunk;
@@ -353,7 +469,16 @@ test("admin publishes a new shop from Current Vendors and its public menu opens"
     }
     let rows: unknown[]=[];
     if (url.pathname === "/rest/v1/vendor_shops") rows=[shop];
-    if (url.pathname === "/rest/v1/commerce_stalls" && listing && url.searchParams.get("shop_id")!=="is.null") rows=[listing];
+    if (url.pathname === "/rest/v1/vendor_applications" && application) rows=[application];
+    if (url.pathname === "/rest/v1/ordering_control") rows=[{ paused: orderingPaused }];
+    if (url.pathname === "/rest/v1/commerce_stalls" && listing && url.searchParams.get("shop_id")!=="is.null") {
+      const embedded = url.searchParams.get("select")?.includes("vendor_applications!inner(");
+      const filter = "vendor_shops.vendor_applications.";
+      const visible = application?.status === "approved" && application.applicant_id && application.verified_at &&
+        url.searchParams.get(filter + "status") === "eq.approved" &&
+        url.searchParams.get(filter + "applicant_id") === "not.is.null" && url.searchParams.get(filter + "verified_at") === "not.is.null";
+      if (!embedded || visible) rows=[listing];
+    }
     res.setHeader("Content-Range","*/"+rows.length);
     return res.end(JSON.stringify(req.headers.accept?.includes("vnd.pgrst.object") ? rows[0] ?? null : rows));
   });
@@ -364,6 +489,10 @@ test("admin publishes a new shop from Current Vendors and its public menu opens"
     await page.goto("/admin/vendors");
     await page.getByRole("link",{name:/Campus Dosa/}).click();
     await expect(page.getByRole("heading",{name:"Campus Dosa"})).toBeVisible();
+    await expect(page.getByLabel("Publish in the student directory")).toBeDisabled();
+    await expect(page.getByRole("link", { name: "Open public storefront" })).toHaveCount(0);
+    application = { id: user.id, shop_id: shop.id, applicant_id: user.id, verified_at: shop.created_at, status: "approved" };
+    await page.reload();
     await page.getByRole("combobox",{name:"Food court",exact:true}).selectOption("block-41");
     await page.getByLabel("Exact location").fill("Block 41 counter 3");
     await page.getByLabel("Cuisine").fill("South Indian");
@@ -376,9 +505,52 @@ test("admin publishes a new shop from Current Vendors and its public menu opens"
     await expect(page.getByRole("heading",{name:"Campus Dosa"})).toBeVisible();
     await expect(page.getByText("Block 41 counter 3",{exact:true})).toBeVisible();
     expect(listing?.enabled).toBe(false);
+    expect((await page.request.get("/stalls/unknown-kitchen")).status()).toBe(404);
+    expect((await page.request.get("/products/unknown-item")).status()).toBe(404);
+    await page.goto("/order-online");
+    await expect(page.getByText("Campus ordering is paused.", { exact: false })).toHaveCount(0);
+    await page.goto("/admin/orders");
+    await page.getByRole("button", { name: "Pause new campus orders" }).click();
+    await expect(page.getByRole("button", { name: "Resume campus checkout" })).toBeVisible();
+    await page.goto("/order-online");
+    await expect(page.getByText("Campus ordering is paused.", { exact: false })).toBeVisible();
   } finally {
     await new Promise<void>(resolve=>fixture.close(()=>resolve()));
   }
+});
+
+test("payment journal and unresolved webhook pages keep independent offsets", async ({ page, context }) => {
+  const user = { id: "00000000-0000-4000-8000-000000000083", email: "tyagiaayush3030@gmail.com", email_confirmed_at: "2026-11-19T00:00:00Z" };
+  const fixture = createServer((req, res) => {
+    const url = new URL(req.url!, "http://localhost");
+    res.setHeader("Content-Type", "application/json");
+    const offset = Number(url.searchParams.get("offset") ?? 0);
+    switch (url.pathname) {
+      case "/auth/v1/user": return res.end(JSON.stringify(user));
+      case "/rest/v1/rpc/campusbite_owner_state": return res.end('"granted"');
+      case "/rest/v1/rpc/commerce_ops_metrics": return res.end('{"paid":0,"accepted":0,"missed":0,"uncollected":0}');
+      case "/rest/v1/payment_journal":
+        return res.end(JSON.stringify(Array.from({ length: 26 }, (_, index) => ({
+          id: index + offset, order_id: user.id, kind: "capture", payment: `journal-${offset + index}`, amount_paise: 100,
+        }))));
+      case "/rest/v1/payment_webhook_queue":
+        return res.end(JSON.stringify(Array.from({ length: 26 }, (_, index) => ({
+          event_id: index + offset, payment: `webhook-${offset + index}`, attempts: 12,
+        }))));
+      default: return res.end("[]");
+    }
+  });
+  await new Promise<void>((resolve, reject) => fixture.once("error", reject).listen(3110, "127.0.0.1", resolve));
+  try {
+    const session = { access_token: "local-admin-token", refresh_token: "local-refresh", expires_at: Math.floor(Date.now() / 1000) + 3600, user };
+    await context.addCookies([{ name: "campusbite-staff", value: "base64-" + Buffer.from(JSON.stringify(session)).toString("base64url"), url: "http://127.0.0.1:3109" }]);
+    await page.goto("/admin/finance?journalPage=2");
+    await expect(page.getByText("Payment · journal-25", { exact: true })).toBeVisible();
+    await expect(page.getByText(/^webhook-0 ·/)).toBeVisible();
+    await page.getByRole("navigation", { name: "Unresolved delivery pages" }).getByRole("link", { name: "Next" }).click();
+    await expect(page.getByText(/^webhook-25 ·/)).toBeVisible();
+    await expect(page.getByText("Payment · journal-25", { exact: true })).toBeVisible();
+  } finally { await new Promise<void>(resolve => fixture.close(() => resolve())); }
 });
 
 test("admin navigation keeps the current workspace visible during a slow shop query", async ({ page, context }) => {

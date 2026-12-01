@@ -13,7 +13,7 @@ globalThis.fetch = async (input, init) => {
     const body = await new Request(input, init).formData();
     const token = body.get("response");
     const action = token === "signup-fixture" ? "student-signup" : "public-review";
-    const hostname = token === "other-host-fixture" ? "other.example.test" : "campusbite-lpu.vercel.app";
+    const hostname = token === "other-host-fixture" ? "other.example.test" : "127.0.0.1";
     return Response.json({ success: ["signup-fixture","review-fixture","other-host-fixture"].includes(token), action, hostname });
   }
   if (url.hostname !== "api.razorpay.com") return originalFetch(input, init);

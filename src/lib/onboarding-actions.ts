@@ -7,6 +7,7 @@ import { campusCourts } from "./commerce";
 import { orderUuid } from "./commerce";
 import { adminSession, allowAttempt, allowNetworkAttempt } from "./staff/access";
 import { staffService } from "./staff/supabase";
+import { hasVerifiedApplication } from "./staff/database";
 import { studentClient } from "./student-auth";
 import { applicantSession } from "./vendor-applicant";
 
@@ -119,12 +120,19 @@ export async function reviewApplication(id: string, revision: number, _state: Fe
 
 export async function saveStorefront(id: string, revision: number, _state: Feedback, form: FormData): Promise<Feedback> {
   const session = await adminSession(true);
-  if (!session) return fail("Administrator access required.");
+  if (!session || !orderUuid.test(id)) return fail("Administrator access required.");
   const details = Object.fromEntries(["slug", "display_name", "court", "location", "cuisine", "opens", "closes", "capacity",
     "payment_status", "provider_ref", "standing"].map(key => [key, field(form, key)]));
+  const published = form.get("published") === "on";
+  const enabled = form.get("enabled") === "on";
+  if (details.standing === "approved" && (published || enabled)) {
+    const { data, error } = await session.client.from("vendor_applications")
+      .select("status,applicant_id,verified_at").eq("shop_id", id).maybeSingle();
+    if (error) return fail("Could not check the linked vendor application. Try again.");
+    if (!hasVerifiedApplication(data, true)) return fail("Link an approved, email-verified vendor application before publishing.");
+  }
   const { error } = await session.client.rpc("save_vendor_storefront", {
-    target_shop: id, expected_revision: revision,
-    details: { ...details, published: form.get("published") === "on", enabled: form.get("enabled") === "on" }
+    target_shop: id, expected_revision: revision, details: { ...details, published, enabled },
   });
   if (error) return fail(error.code === "P0001" ? error.message : "Check the storefront details and try again.");
   updateTag("campusbite-storefronts");

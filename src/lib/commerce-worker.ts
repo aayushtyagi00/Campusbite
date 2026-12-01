@@ -1,4 +1,5 @@
 import "server-only";
+import { revalidateTag } from "next/cache";
 import { sendNotification } from "web-push";
 import { commerceDb } from "./commerce";
 import { providerOrder, providerPayment, razorpay } from "./razorpay";
@@ -25,6 +26,7 @@ export async function recoverPayments(mode:"test"|"live") {
           const applied=await db.rpc("commerce_apply_razorpay_event",{event_id:"recovery:"+payment.id,kind:"payment.captured",
             payment_id:payment.id,gateway_order:order.provider_order,amount:payment.amount,currency:"INR",key_mode:mode});
           if (applied.error || !applied.data) throw new Error();
+          revalidateTag("campusbite-storefronts", { expire: 0 });
         }
       }
       if (latest) {
