@@ -10,12 +10,14 @@ test("student saves preferences and resets by code or by email link on a second 
   const db = new PGlite();
   await db.exec("create schema campusbite_private; create role anon; create role authenticated; create role service_role");
   await db.exec(await readFile("supabase/migrations/202611200004_student_recovery.sql", "utf8"));
+  await db.exec(await readFile("supabase/migrations/202612010001_recovery_delivery.sql", "utf8"));
   const user = { id: "00000000-0000-4000-8000-000000000087", email: "student@example.test",
     email_confirmed_at: new Date().toISOString(), user_metadata: { campusbite_name: "Student" } };
   const session = { access_token: "fixture-student-access", refresh_token: "fixture-student-refresh",
     expires_in: 3600, expires_at: Math.floor(Date.now()/1000)+3600, token_type: "bearer", user };
   const rpc = {
-    student_request_recovery: ["email_hash","ip_hash","challenge_passed"],
+    student_prepare_recovery: ["email_hash","ip_hash","challenge_passed"],
+    student_activate_recovery: ["attempt"],
     student_check_recovery: ["attempt","email_hash","lease"],
     student_finish_check: ["attempt","lease","verified_email_hash","proof_hash","sealed_token","transient"],
     student_consume_recovery: ["attempt","proof_hash"],
@@ -38,7 +40,7 @@ test("student saves preferences and resets by code or by email link on a second 
         return res.writeHead(204).end();
       }
       if (Object.hasOwn(rpc,fn)) {
-        if (fn === "student_request_recovery") trafficKeys.push(body.ip_hash);
+        if (fn === "student_prepare_recovery") trafficKeys.push(body.ip_hash);
         const args = rpc[fn];
         const row = await db.query<{result:unknown}>("select public."+fn+"("+args.map((_,i)=>"$"+(i+1)).join(",")+") as result",args.map(k=>body[k]));
         return res.end(JSON.stringify(row.rows[0].result));
@@ -86,10 +88,10 @@ test("student saves preferences and resets by code or by email link on a second 
       await page.getByLabel("Email",{exact:true}).fill(user.email);
       await page.getByRole("button",{name:"Email a code"}).click();
       await expect(page.getByRole("heading",{name:"Verify your recovery code"})).toBeVisible();
-      expect(redirect).toMatch(/^https:\/\/campusbite-lpu\.vercel\.app\/recovery\/[\da-f-]{36}$/);
+      expect(redirect).toMatch(/^http:\/\/127\.0\.0\.1:3109\/recovery\/[\da-f-]{36}$/);
     };
     await send();
-    expect(trafficKeys).toEqual([trafficHash("network-unavailable/email/" + user.email)]);
+    expect(trafficKeys).toEqual([trafficHash("network-unavailable/shared")]);
     await page.reload();
     await expect(page.getByRole("button",{name:/Resend in/})).toBeDisabled();
     await page.getByLabel("Verification code").fill("123456");

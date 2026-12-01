@@ -53,7 +53,7 @@ function ProfileMenu({ selectCourt }: { selectCourt: () => void }) {
   </details>;
 }
 
-export function StudentShell({ children, storefronts }: { children: React.ReactNode; storefronts: { stalls: Stall[]; products: Product[]; courts?: readonly FoodCourt[]; live: boolean } }) {
+export function StudentShell({ children, storefronts }: { children: React.ReactNode; storefronts: { stalls: Stall[]; products: Product[]; courts?: readonly FoodCourt[]; live: boolean; orderingPaused: boolean } }) {
   return <LiveStorefronts.Provider value={storefronts}><StudentNavigation>{children}</StudentNavigation></LiveStorefronts.Provider>;
 }
 

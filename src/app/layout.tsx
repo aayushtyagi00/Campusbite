@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import { connection } from "next/server";
 import "@fontsource-variable/dm-sans";
 import "./globals.css";
 
@@ -8,6 +9,7 @@ export const metadata: Metadata = {
 };
 export const viewport: Viewport = { themeColor: "#f8f7f0" };
 
-export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  await connection();
   return <html lang="en-IN"><body><a href="#main" className="skip">Skip to content</a>{children}</body></html>;
 }

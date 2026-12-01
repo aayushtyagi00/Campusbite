@@ -15,7 +15,7 @@
             <table role="presentation" border="0" cellpadding="0" cellspacing="0">
               <tr>
                 <td bgcolor="#205646" style="background:#205646;border-radius:8px;">
-                  <a href="{{ .ConfirmationURL }}" style="display:inline-block;background:#205646;border:solid #205646;border-width:12px 18px;border-radius:8px;color:#ffffff;font-size:16px;line-height:22px;font-weight:bold;text-decoration:none;">Confirm email address</a>
+                  <a href="{{ .SiteURL }}/auth/student/callback?flow=confirm&amp;token_hash={{ .TokenHash }}" style="display:inline-block;background:#205646;border:solid #205646;border-width:12px 18px;border-radius:8px;color:#ffffff;font-size:16px;line-height:22px;font-weight:bold;text-decoration:none;">Confirm email address</a>
                 </td>
               </tr>
             </table>

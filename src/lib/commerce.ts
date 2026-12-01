@@ -2,10 +2,11 @@ import "server-only";
 
 import { createClient } from "@supabase/supabase-js";
 import { unstable_cache } from "next/cache";
+import { cache } from "react";
 import { foodCourts, type FoodCourt } from "./campus";
 import type { FoodCourtId, Fulfillment, Stall } from "./campus";
 import type { StudentOrderHistory } from "./student-order-types";
-import { studentIdentity } from "./student-auth";
+import { liveCommerce, studentIdentity } from "./student-auth";
 import type { CommerceMenuRow, Storefront } from "./staff/database";
 
 export const commerceDb = () => {
@@ -39,9 +40,10 @@ const activeStorefronts = unstable_cache(async (_project: string) => {
       .not("vendor_shops.vendor_applications.verified_at", "is", null)
       .order("display_name")
       .overrideTypes<PublicStorefront[], { merge: false }>();
-  const [storefronts, menu] = await Promise.all([
+  const [storefronts, menu, control] = await Promise.all([
     storefrontQuery(true),
     db.from("commerce_menu").select("id,stall_slug,name,category,description,price,prep,diet,photo,sold_out,stock_remaining").eq("archived", false).order("name"),
+    db.from("ordering_control").select("paused").eq("singleton", true).maybeSingle(),
   ]);
   // Older databases can serve the catalog before the optional pickup holding policy is installed.
   const listings = storefronts.error?.code === "42703" && storefronts.error.message.includes("commerce_stalls.holding_minutes")
@@ -55,7 +57,10 @@ const activeStorefronts = unstable_cache(async (_project: string) => {
     foodCourt: row.court as FoodCourtId, capacity: row.capacity, closedDates: row.closed_dates, basketLimit: row.basket_limit, paused: !row.enabled || row.vendor_paused, approval: "Approved",
   }));
   const published = new Set(stalls.map(stall => stall.id));
-  return { stalls, products: (menu.data as CommerceMenuRow[]).filter(item => published.has(item.stall_slug)).map(catalogProduct) };
+  return {
+    stalls, products: (menu.data as CommerceMenuRow[]).filter(item => published.has(item.stall_slug)).map(catalogProduct),
+    orderingPaused: control.data?.paused === true || (liveCommerce() && control.data?.paused !== false),
+  };
 }, ["campusbite-storefronts"], { tags: ["campusbite-storefronts"], revalidate: 30 });
 
 const loadCourts=unstable_cache(async (_project:string):Promise<readonly FoodCourt[]>=>{
@@ -67,13 +72,13 @@ export async function campusCourts() {
   return loadCourts(process.env.SUPABASE_URL ?? "").catch(()=>foodCourts);
 }
 
-export async function liveStorefronts() {
+export const liveStorefronts = cache(async () => {
   try {
-    return await activeStorefronts(process.env.SUPABASE_URL ?? "");
+    return { ...await activeStorefronts(process.env.SUPABASE_URL ?? ""), catalogUnavailable: false };
   } catch {
-    return { products: [], stalls: [] };
+    return { products: [], stalls: [], orderingPaused: liveCommerce(), catalogUnavailable: true };
   }
-}
+});
 
 export async function liveOrderHistory(includeOrders: boolean): Promise<StudentOrderHistory> {
   try {

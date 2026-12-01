@@ -55,7 +55,7 @@ test("vendor staff can refresh and act on a shop order, and managers can edit th
       case "/rest/v1/commerce_stalls": return rows([store]);
       case "/rest/v1/commerce_menu": return rows(menu);
       case "/rest/v1/vendor_sales": return rows([]);
-      case "/rest/v1/rpc/campusbite_consume_attempt": return res.end(JSON.stringify(["pickup-availability-shop","student-checkout"].includes(body.p_bucket)));
+      case "/rest/v1/rpc/campusbite_consume_attempt": return res.end(JSON.stringify(["pickup-availability","student-checkout"].includes(body.p_bucket)));
       case "/rest/v1/razorpay_environment": return rows([{mode:"test"}]);
       case "/rest/v1/ordering_control": return rows([{paused:false}]);
       case "/rest/v1/rpc/commerce_reserve": {

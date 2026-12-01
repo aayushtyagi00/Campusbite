@@ -60,7 +60,7 @@ export function Checkout({ checkout = false, history }: { checkout?: boolean; hi
     const id = savedCheckoutRequest(basket);
     setResume(id ? {basket,id} : null);
   },[basket]);
-  const query = checkout && live && stall && items.length ? JSON.stringify({stall:stall.id,
+  const query = checkout && live && !data.orderingPaused && stall && items.length ? JSON.stringify({stall:stall.id,
     items:items.map(item=>({id:item.id,qty:item.qty,price:item.price})),requestId:resume?.basket===basket ? resume.id : null}) : null;
   const quote = usePickupAvailability(query,refresh);
   const slots = live ? (quote && clock-quote.received<20000 ? quote.slots.filter(slot=>slot.start>clock) : []) :
@@ -69,7 +69,7 @@ export function Checkout({ checkout = false, history }: { checkout?: boolean; hi
   const pricesChanged = items.some(item => item.priceChanged);
   const missingItems = data.products.length>0 && data.cart.length > items.length;
   const unavailableNotice = missingItems && <div className="panel panel-pad stack"><Notice>An item in your bag has been removed from the menu.</Notice><button className="button secondary" onClick={()=>removeMissingCartItems(data.products)}>Remove unavailable items</button></div>;
-  const canSubmit = !missingItems && !!chosen && !unavailable && !pricesChanged;
+  const canSubmit = !data.orderingPaused && !missingItems && !!chosen && !unavailable && !pricesChanged;
   const subtotal = items.reduce((sum, item) => sum + item.qty * item.price, 0);
   if (!stall || !items.length) return <div className="narrow"><h1>Your bag</h1>{unavailableNotice}<Empty title="Your bag is empty"><Link className="button" href="/">Browse stalls</Link></Empty></div>;
   function openOrder(id: string) {
@@ -89,6 +89,7 @@ export function Checkout({ checkout = false, history }: { checkout?: boolean; hi
           {items.map(item => <div className="row between order-line" key={item.id}><div><strong>{checkout && `${item.qty} × `}{item.name}</strong><p>{money(item.price * item.qty)}</p></div>{!checkout && <Quantity product={item} />}</div>)}
         </section>
         {unavailableNotice}
+        {data.orderingPaused && <Notice>Campus ordering is paused. You can still browse menus.</Notice>}
         {unavailable && <Notice>Some items are no longer available. Remove them from your bag to continue.</Notice>}
         {pricesChanged && <div className="panel panel-pad stack"><Notice>One or more prices changed. Review the new total above before continuing.</Notice><button className="button secondary" onClick={() => acknowledgePrices(data.products)}>Accept updated prices</button></div>}
         {checkout &&
@@ -96,17 +97,17 @@ export function Checkout({ checkout = false, history }: { checkout?: boolean; hi
             <h2 className="row"><CalendarClock size={22} /> Pickup window</h2>
             <p>Choose a pickup window. Times are shown in IST.</p>
             {stall.holdingMinutes && <p>This stall holds ready orders for {stall.holdingMinutes} minutes after the pickup window ends, or after preparation finishes if later.</p>}
-            {live && <button className="text-link" type="button" onClick={()=>setRefresh(n=>n+1)}>Refresh availability</button>}
+            {live && !data.orderingPaused && <button className="text-link" type="button" onClick={()=>setRefresh(n=>n+1)}>Refresh availability</button>}
             {slots.length ? <fieldset className="slot-grid"><legend className="sr-only">Available pickup windows</legend>{slots.map(slot =>
               <label className="slot-option" key={slot.start}><input type="radio" name="pickup" checked={selected === slot.start} onChange={() => { updateCheckout({ start: slot.start }); setError(""); }} />{slotLabel(slot)}</label>)}</fieldset> :
-              <p className="muted">{live && !quote ? "Checking pickup availability…" : quote?.message || "No pickup windows available for this bag within the next hour."}</p>}
+              !data.orderingPaused && <p className="muted">{live && !quote ? "Checking pickup availability…" : quote?.message || "No pickup windows available for this bag within the next hour."}</p>}
             <label className="field">Preparation note (optional)<textarea maxLength={180} value={note} onChange={event => { updateCheckout({ note: event.target.value }); }} placeholder="For example, less spicy" /></label>
           </section>}
       </div>
       <div className="transaction-column transaction-summary">
         {!checkout ? <>
           <div className="panel panel-pad stack bag-totals"><h2>Order summary</h2><div className="row between"><span>Food subtotal</span><strong>{money(subtotal)}</strong></div></div>
-          <Link className="button full" href="/checkout">Choose pickup time <ArrowRight size={17} /></Link>
+          {!data.orderingPaused && <Link className="button full" href="/checkout">Choose pickup time <ArrowRight size={17} /></Link>}
         </> : <>
           <section className="panel panel-pad stack">
             <h2>Price breakdown</h2><div className="row between"><span>Food subtotal</span><span>{money(subtotal)}</span></div>
@@ -169,7 +170,7 @@ export function StudentOrders({ history }: { history: StudentOrderHistory }) {
   const now = useClock();
   const router = useRouter();
   const previous = useRef<StudentOrder[]>([]);
-  const [alerts, setAlerts] = useState<string[]>([]);
+  const [alerts, setAlerts] = useState<{ key: string; message: string }[]>([]);
   const { orders, preferences } = history;
   const active = orders.some(order => ["unpaid", "awaiting", "accepted", "preparing", "ready"].includes(order.status)
     || ["Requested", "Pending"].includes(order.refund));
@@ -179,20 +180,20 @@ export function StudentOrders({ history }: { history: StudentOrderHistory }) {
     return () => window.clearInterval(timer);
   }, [active, router]);
   useEffect(() => {
-    const updates: string[] = [];
+    const updates: typeof alerts = [];
     for (const order of orders) {
       const prior = previous.current.find(item => item.id === order.id);
       if (!prior) continue;
       if (preferences?.orderAlerts && prior.status !== order.status && order.status !== "unpaid")
-        updates.push(displayReference(order) + " · " + statuses[order.status]);
+        updates.push({ key: order.id + "-status-" + order.status, message: displayReference(order) + " · " + statuses[order.status] });
       if (preferences?.refundAlerts && prior.refund !== order.refund)
-        updates.push(displayReference(order) + " · Refund " + order.refund.toLowerCase());
+        updates.push({ key: order.id + "-refund-" + order.refund, message: displayReference(order) + " · Refund " + order.refund.toLowerCase() });
     }
     previous.current = orders;
-    if (updates.length) setAlerts(updates);
+    if (updates.length) setAlerts(current => [...new Map([...current, ...updates].map(alert => [alert.key, alert])).values()]);
   }, [orders, preferences]);
   const notices = alerts.length > 0 && <div className="panel panel-pad" role="status">
-    {alerts.map(message => <p key={message}>{message}</p>)}<button className="text-link" onClick={() => setAlerts([])}>Dismiss alerts</button></div>;
+    {alerts.map(alert => <p key={alert.key}>{alert.message}</p>)}<button className="text-link" onClick={() => setAlerts([])}>Dismiss alerts</button></div>;
   const [id, setId] = useState<string | null>(null);
   useEffect(() => { setId(selectedStudentOrder()); }, []);
   function select(next: string | null) {

@@ -9,6 +9,7 @@ test("student recovery limits and verification grants", async t => {
   t.after(() => db.close());
   await db.exec("create role anon; create role authenticated; create role service_role; create schema campusbite_private");
   await db.exec(await readFile(new URL("../supabase/migrations/202611200004_student_recovery.sql", import.meta.url), "utf8"));
+  await db.exec(await readFile(new URL("../supabase/migrations/202612010001_recovery_delivery.sql", import.meta.url), "utf8"));
   const scalar = async (sql, args) => Object.values((await db.query(sql, args)).rows[0])[0];
   const email = "a".repeat(64), ip = "b".repeat(64), proof = "c".repeat(64);
   const send = (address=email, network=ip, captcha=false) => scalar("select student_request_recovery($1,$2,$3)", [address,network,captcha]);
@@ -43,6 +44,19 @@ test("student recovery limits and verification grants", async t => {
     for (let i=0;i<19;i++) assert.ok((await send(i.toString(16).padStart(64,"0"),network)).attempt);
     assert.equal((await send(proof,network)).challenge,true);
     assert.ok((await send(proof,network,true)).attempt);
+  });
+  await t.test("only a delivered replacement disables the previous recovery attempt", async () => {
+    const address = "f".repeat(64);
+    const previous = (await send(address)).attempt;
+    await db.query("update campusbite_private.student_recoveries set requested_at=now()-interval '61 seconds' where id=$1", [previous]);
+    const next = (await scalar("select student_prepare_recovery($1,$2,false)", [address, ip])).attempt;
+    const checkAddress = id => scalar("select student_check_recovery($1,$2,$3)", [id, address, randomUUID()]);
+    assert.equal(await checkAddress(next), "expired");
+    assert.equal(await checkAddress(previous), "ok");
+    assert.equal(await scalar("select student_activate_recovery($1)", [next]), true);
+    assert.equal(await checkAddress(previous), "expired");
+    assert.equal(await checkAddress(next), "ok");
+    assert.equal(await scalar("select student_activate_recovery($1)", [previous]), false);
   });
   const newAttempt = async () => {
     await db.exec("update campusbite_private.student_recoveries set requested_at=requested_at-interval '61 minutes'");

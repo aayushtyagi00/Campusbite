@@ -3,7 +3,7 @@
 import { allowAttempt } from "./staff/access";
 import { staffService } from "./staff/supabase";
 import { createHash } from "node:crypto";
-import { revalidatePath } from "next/cache";
+import { revalidatePath, updateTag } from "next/cache";
 import { basketLimit, type CartLine, type Product } from "./campus";
 import { commerceDb, liveStorefronts, orderUuid } from "./commerce";
 import { findOrCreateRazorpayOrder, paymentSettings, providerPayment, signed, verifiedCapture } from "./razorpay";
@@ -13,14 +13,15 @@ type Result = { id?: string; error?: string; signIn?: boolean; gateway?: { order
 
 export async function startLiveCheckout(lines: CartLine[], start: number, note: string, requestId: string, minutes = 10): Promise<Result> {
   if (!liveCommerce()) return { error: "Live checkout is disabled." };
+  if (!Array.isArray(lines) || lines.length < 1 || lines.length > basketLimit || !orderUuid.test(requestId) ||
+      !Number.isInteger(minutes) || minutes < 1 || minutes > 60 || !Number.isSafeInteger(start) || Math.abs(start) > 8_640_000_000_000_000 ||
+      typeof note !== "string" || note.length > 180) return { error: "Review your bag and pickup window." };
   const actor = await studentIdentity(true);
   if (!actor) return { signIn: true };
   const service=staffService();
   if (!service || !await allowAttempt(service,"student-checkout",actor.id,30,300)) return {error:"Too many checkout requests. Please try again shortly."};
   const settings = await paymentSettings().catch(() => null);
   if (!settings) return { error: "Payments are temporarily unavailable for this environment." };
-  if (!Array.isArray(lines) || lines.length < 1 || lines.length > basketLimit || !orderUuid.test(requestId) ||
-      !Number.isInteger(minutes) || minutes < 1 || minutes > 60 || !Number.isSafeInteger(start) || typeof note !== "string" || note.length > 180) return { error: "Review your bag and pickup window." };
   const { stalls, products } = await liveStorefronts();
   const seen = new Set<string>();
   const items: (Product & { qty: number })[] = [];
@@ -103,6 +104,7 @@ export async function confirmLiveCheckout(id: string, payment: string, signature
       gateway_order: data.provider_order, amount: data.amount_paise, currency: "INR", key_mode: settings.mode,
     });
     if (result.error || result.data !== true) return { error: "Payment is awaiting confirmation. Check My Orders before retrying." };
+    updateTag("campusbite-storefronts");
     revalidatePath("/orders");
     return { id };
   } catch { return { error: "We are still checking your payment. Check My Orders before trying again." }; }
@@ -117,6 +119,7 @@ export async function updateLiveStudentOrder(id: string, issue?: string): Promis
     if (issue === undefined) {
       const result = await db.rpc("commerce_cancel", { actor: actor.id, order_id: id });
       if (result.error || !result.data) return { error: "This order cannot be cancelled." };
+      updateTag("campusbite-storefronts");
     } else {
       if (typeof issue !== "string" || !issue.trim() || issue.length > 300) return { error: "Enter a support note of up to 300 characters." };
       const result = await db.from("commerce_orders").update({ support: issue.trim() }).eq("id", id)

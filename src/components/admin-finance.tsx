@@ -6,13 +6,16 @@ import { retryReviewedWebhook } from "@/lib/admin-order-actions";
 
 const labels:Record<string,string>={capture:"Payment",refund:"Refund",extra_capture:"Extra payment",extra_refund:"Extra payment refunded"};
 
-export async function AdminFinance({page}:{page:number}) {
+export async function AdminFinance({ journalPage, webhookPage }: { journalPage: number; webhookPage: number }) {
   const db=commerceDb();
-  const size=25,from=(page-1)*size;
+  const size = 25;
+  const journalFrom = (journalPage - 1) * size;
+  const webhookFrom = (webhookPage - 1) * size;
+  const pageHref = (journal: number, webhook: number) => `/admin/finance?journalPage=${journal}&webhookPage=${webhook}`;
   const [entries,webhooks,runs,metrics]=await Promise.all([
-    db.from("payment_journal").select("id,order_id,kind,payment,amount_paise,recorded_at").order("id",{ascending:false}).range(from,from+size),
+    db.from("payment_journal").select("id,order_id,kind,payment,amount_paise,recorded_at").order("id",{ascending:false}).range(journalFrom,journalFrom+size),
     db.from("payment_webhook_queue").select("event_id,payment,error,attempts,due").or("error.not.is.null,attempts.gte.12").is("completed_at",null)
-      .order("attempts",{ascending:false}).order("due").range(from,from+size),
+      .order("attempts",{ascending:false}).order("due").order("event_id").range(webhookFrom,webhookFrom+size),
     db.from("commerce_worker_runs").select("started_at,finished_at,outcome").order("started_at",{ascending:false}).limit(1),
     db.rpc("commerce_ops_metrics"),
   ]);
@@ -25,8 +28,10 @@ export async function AdminFinance({page}:{page:number}) {
       <span>{labels[row.kind]} · {row.payment}</span><strong>{money(row.amount_paise)}</strong>
     </div>)}
     {!entries.data.length && <p>No recorded payments.</p>}
-    <nav className="row">{page>1 && <Link href={"/admin/finance?page="+(page-1)}>Previous</Link>}
-      {entries.data.length>size && <Link href={"/admin/finance?page="+(page+1)}>Next</Link>}</nav>
+    <nav className="row" aria-label="Payment journal pages">
+      {journalPage > 1 && <Link href={pageHref(journalPage - 1, webhookPage)}>Previous</Link>}
+      {entries.data.length > size && <Link href={pageHref(journalPage + 1, webhookPage)}>Next</Link>}
+    </nav>
   </section><section className="panel panel-pad stack"><h2>Payment operations</h2>
     <p>Last seven days · {metrics.data.paid} paid · {metrics.data.accepted} accepted · {metrics.data.missed} missed acceptances · {metrics.data.uncollected} uncollected.</p>
     {metrics.data.accepted_due>0 && <p>{metrics.data.on_time_due} of {metrics.data.accepted_due} accepted orders with elapsed windows were ready on time.</p>}
@@ -40,6 +45,9 @@ export async function AdminFinance({page}:{page:number}) {
         <button className="button secondary">Retry after review</button>
       </form>}
     </div>)}
-    {webhooks.data.length>size && <Link className="text-link" href={"/admin/finance?page="+(page+1)}>More unresolved deliveries</Link>}
+    <nav className="row" aria-label="Unresolved delivery pages">
+      {webhookPage > 1 && <Link href={pageHref(journalPage, webhookPage - 1)}>Previous</Link>}
+      {webhooks.data.length > size && <Link href={pageHref(journalPage, webhookPage + 1)}>Next</Link>}
+    </nav>
   </section></div>;
 }

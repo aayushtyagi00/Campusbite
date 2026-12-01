@@ -21,6 +21,10 @@ export type VendorApplication = {
   documents: ApplicationDocument[]; agreement_version: string | null; agreed_at: string | null;
   verified_at: string | null; applicant_id: string | null; review_note: string; shop_id: string | null; revision: number;
 };
+export function hasVerifiedApplication(application?: Pick<VendorApplication, "status" | "applicant_id" | "verified_at"> | null, allowSuspended = false) {
+  return Boolean(application?.applicant_id && application.verified_at &&
+    (application.status === "approved" || (allowSuspended && application.status === "suspended")));
+}
 export type Storefront = {
   slug: string; shop_id: string | null; display_name: string; court: string; location: string; cuisine: string;
   photo: string; opens: string | null; closes: string | null; capacity: number; published: boolean; enabled: boolean;

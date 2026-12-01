@@ -17,6 +17,13 @@ export async function beginAdminMfa():Promise<State> {
   const service=staffService();
   if (!service || !await allowAttempt(service,"admin-totp-enroll",admin.email,5,900))
     return {message:"Authenticator setup is temporarily unavailable. Try again later."};
+  // An abandoned setup key cannot be retrieved. Give in-progress setups time to finish.
+  const staleBefore = Date.now() - 15 * 60_000;
+  for (const factor of factors.data.all) {
+    if (factor.factor_type !== "totp" || factor.status !== "unverified" || !(Date.parse(factor.created_at) <= staleBefore)) continue;
+    const removed = await mfa.unenroll({ factorId: factor.id });
+    if (removed.error) return {message:"Could not clear an unfinished authenticator setup. Try again."};
+  }
   const enrolled=await mfa.enroll({factorType:"totp",issuer:"CampusBite"});
   if (enrolled.error) return {message:"Could not start enrollment. Check that TOTP is enabled in Supabase."};
   return {message:"Add this setup key to your authenticator, then enter its six-digit code.",factor:enrolled.data.id,secret:enrolled.data.totp.secret};

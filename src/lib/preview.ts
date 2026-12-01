@@ -75,8 +75,8 @@ function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }
-export const LiveStorefronts = createContext<Pick<Preview, "stalls" | "products" | "live" | "courts">>({
-  stalls: [], products: [], live: false,
+export const LiveStorefronts = createContext<Pick<Preview, "stalls" | "products" | "live" | "courts" | "orderingPaused">>({
+  stalls: [], products: [], live: false, orderingPaused: false,
 });
 export function usePreview() {
   const data = useSyncExternalStore(subscribe, () => snapshot, () => empty);

@@ -2,8 +2,7 @@ import { commerceDb, orderUuid } from "@/lib/commerce";
 import { liveCommerce, studentIdentity } from "@/lib/student-auth";
 import { basketLimit } from "@/lib/campus";
 import { readLimitedBody } from "@/lib/request-body";
-import { allowAttempt } from "@/lib/staff/access";
-import { requestNetwork } from "@/lib/request-network";
+import { allowNetworkAttempt } from "@/lib/staff/access";
 import { staffService } from "@/lib/staff/supabase";
 
 export async function POST(request: Request) {
@@ -23,22 +22,12 @@ export async function POST(request: Request) {
   try {
     const service = staffService();
     if (!service) return new Response(null, { status: 503 });
-    const network = await requestNetwork();
-    let permitted;
-    if (network) {
-      permitted = await allowAttempt(service, "pickup-availability", network, 1800, 60);
-    } else {
-      const shop = await service.from("commerce_stalls").select("shop_id").eq("slug", body.stall)
-        .eq("published", true).eq("standing", "approved").maybeSingle();
-      if (shop.error) return new Response(null, { status: 503 });
-      if (!shop.data?.shop_id) return Response.json({ slots: [], message: "Shop unavailable" }, { headers: { "Cache-Control": "private, no-store" } });
-      permitted = await allowAttempt(service, "pickup-availability-shop", shop.data.shop_id, 1800, 60);
-    }
+    const permitted = await allowNetworkAttempt(service, "pickup-availability", 1800, 60, 120);
     if (permitted === null) return new Response(null, { status: 503 });
     if (!permitted)
       return new Response(null, { status: 429, headers: { "Retry-After": "60" } });
     const requestId = typeof body.requestId==="string" && orderUuid.test(body.requestId) ? body.requestId : null;
-    const student = requestId ? await studentIdentity() : null;
+    const student = requestId ? await studentIdentity(true) : null;
     const {data,error} = await commerceDb().rpc("commerce_pickup_availability",{
       stall:body.stall, items:items.map(({id,qty,price})=>({id,qty,price})), actor:student?.id ?? null, request:requestId,
     });

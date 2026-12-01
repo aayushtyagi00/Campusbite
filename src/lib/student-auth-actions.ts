@@ -87,7 +87,7 @@ export async function studentAuth(operation: "sign-in" | "sign-up" | "confirm" |
   }
   if (operation === "sign-up") {
     const { data, error } = await client.auth.signUp({ email, password, options: {
-      emailRedirectTo: settings.origin + "/auth/student/callback", data: { campusbite_name: name },
+      emailRedirectTo: settings.origin + "/auth/student/callback?flow=confirm", data: { campusbite_name: name },
     } });
     if (error) return { error: "Could not create an account. Check your details or try again later." };
     if (data.session) redirect(destination);

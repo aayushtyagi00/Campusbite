@@ -37,7 +37,9 @@ export function StudentRecovery({ linkAttempt, grantAttempt, siteKey }: { linkAt
     else if (previous.attempt) setStage("code");
     setNow(Date.now());
     setHydrated(true);
-  }, []); // Read the fragment once, before removing it from browser history.
+    // Read the fragment on mount before removing it from browser history.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     if (!saved.until || Date.now() >= saved.until) return;

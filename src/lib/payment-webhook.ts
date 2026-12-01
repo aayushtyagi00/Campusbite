@@ -1,4 +1,5 @@
 import "server-only";
+import { revalidateTag } from "next/cache";
 import { commerceDb } from "./commerce";
 import { razorpay, verifiedCapture } from "./razorpay";
 
@@ -43,6 +44,7 @@ async function apply(event:Event) {
     const saved=await db.from("commerce_orders").update({provider_refund:event.refund_id!,refund_error:null}).eq("provider_payment",payment);
     if (saved.error) throw saved.error;
   }
+  revalidateTag("campusbite-storefronts", { expire: 0 });
 }
 
 export async function processPaymentWebhook(event:Event) {

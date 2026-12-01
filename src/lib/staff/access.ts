@@ -62,8 +62,7 @@ export async function allowAttempt(service: StaffService, bucket: string, key: s
   return error ? null : data === true;
 }
 
-export async function allowNetworkAttempt(service: StaffService, bucket: string, limit: number, seconds: number) {
+export async function allowNetworkAttempt(service: StaffService, bucket: string, limit: number, seconds: number, fallbackLimit = Math.min(limit, 30)) {
   const network = await requestNetwork();
-  // Auth and review callers also enforce their email or site-wide allowance.
-  return network === null || allowAttempt(service, bucket, network, limit, seconds);
+  return allowAttempt(service, bucket, network ?? "network-unavailable", network ? limit : fallbackLimit, seconds);
 }

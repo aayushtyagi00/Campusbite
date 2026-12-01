@@ -53,7 +53,7 @@ export async function WorkspaceOnboarding({client,shop,store}:{client:Client;sho
       {app && <><dt>Documents on file</dt><dd>{app.document_count}</dd><dt>Agreement</dt><dd>{app.agreed_at ? (app.agreement_version ?? "Accepted")+" · "+dateLabel(Date.parse(app.agreed_at)) : "Awaiting acceptance"}</dd></>}
       <dt>Platform standing</dt><dd>{store ? applicationStatuses[store.standing] : "Awaiting storefront setup"}</dd>
       <dt>Payment onboarding</dt><dd>{payment[store?.payment_status ?? "not_started"]}</dd>
-      <dt>Published storefront</dt><dd>{store?.published ? <Link className="text-link" href={"/stalls/"+store.slug}>Open storefront</Link> : "Unpublished"}</dd>
+      <dt>Published storefront</dt><dd>{store?.published && app?.status === "approved" ? <Link className="text-link" href={"/stalls/"+store.slug}>Open storefront</Link> : "Unpublished"}</dd>
       <dt>Available menu items</dt><dd>{menu?.count ?? 0}</dd><dt>Regular hours (IST)</dt><dd>{store?.opens && store.closes ? store.opens.slice(0,5)+" – "+store.closes.slice(0,5) : "Awaiting hours"}</dd>
       <dt>New paid orders</dt><dd>{store?.vendor_paused ? "Paused by vendor" : store?.enabled ? "Enabled during open hours" : "Disabled"}</dd>
     </dl><Link className="text-link" href="/vendor/onboarding">Open applicant portal</Link>

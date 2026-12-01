@@ -406,6 +406,20 @@ test("historical applications and storefronts migrate, and a fourth shop can pub
     `);
     await migrate("202611240004_vendor_access");
     await migrate("202611240005_owner_admin");
+    await migrate("202612010002_pickup_and_vendor_visibility");
+    const candidates = await db.query(`with schedule as (
+      select jsonb_populate_record(s,'{"opens":"20:07","closes":"02:31","weekly_hours":{},"pickup_minutes":15,
+        "advance_minutes":360,"last_pickup_minutes":0,"vendor_paused":false,"enabled":true,"published":true,
+        "standing":"approved","closed_dates":[]}'::jsonb) as stall,
+        '2026-12-01 23:50:43+05:30'::timestamptz as start
+      from commerce_stalls s where shop_id=$1
+    ), stepped as (
+      select array(select campusbite_private.pickup_candidates(stall,start) order by 1) as slots from schedule
+    ), old as (
+      select array(select slot from generate_series(date_trunc('minute', start),start+interval '6 hours',interval '1 minute') slot
+        where campusbite_private.pickup_fits(stall,slot,15) order by slot) as slots from schedule
+    ) select stepped.slots=old.slots as same, cardinality(stepped.slots) as count from stepped,old`, [shop]);
+    assert.deepEqual(candidates.rows[0], { same: true, count: 10 });
     const owner = randomUUID(), ownerLogin = randomUUID(), ordinaryLogin = randomUUID(), previousAdmin = randomUUID();
     const vendorLogin = randomUUID(), applicantLogin = randomUUID(), ownerEmail = "tyagiaayush3030@gmail.com";
     await db.query("insert into auth.users values($1,$2,now())", [owner, ownerEmail]);
@@ -459,6 +473,9 @@ test("historical applications and storefronts migrate, and a fourth shop can pub
     assert.deepEqual((await portal(owner, ownerLogin, permissions, [], { aal: "aal2", amr: [{ method: "phone" }] }))[0], challenge);
     assert.deepEqual((await portal(owner, ownerLogin, permissions, [], totp))[0], { owner: "granted", admin: true, vendor: false });
     assert.ok((await portal(owner, ownerLogin, "select id from vendor_applications", [], totp)).length);
+    const manual = (await db.query("insert into vendor_shops(name) values('Manual Demo') returning id")).rows[0].id;
+    await assert.rejects(portal(owner, ownerLogin, "select save_vendor_storefront($1,-1,$2)", [manual,
+      { ...details, slug: "manual-demo", display_name: "Manual Demo" }], totp), /email-verified vendor application/);
     const notificationOrder = (await db.query("select id from commerce_orders where provider_payment='pay_New'")).rows[0].id;
     for (const [endpoint, email, login] of [["owner-endpoint",ownerEmail,ownerLogin],["legacy-endpoint",ownerEmail,null],["previous-endpoint","admin@example.test",previousAdmin]]) {
       await db.query("insert into push_subscriptions(endpoint,keys,audience,email,staff_session_id) values($1,'{}','admin',$2,$3)",[endpoint,email,login]);
@@ -482,6 +499,17 @@ test("historical applications and storefronts migrate, and a fourth shop can pub
     assert.equal(await register(vendorSignIn, [vendorLogin, vendor]), true);
     assert.deepEqual((await portal(vendor, vendorLogin, permissions, [], totp))[0], { ...denied, vendor: true });
     assert.deepEqual(await portal(vendor, vendorLogin, "select shop_id from vendor_access"), [{ shop_id: shop }]);
+    const readTicket = async () => (await portal(vendor, vendorLogin, "select vendor_order_feed($1,$2) as orders", [shop, notificationOrder]))[0].orders[0];
+    const ownerTicket = await readTicket();
+    assert.equal(typeof ownerTicket.amount_paise, "number");
+    assert.equal(typeof ownerTicket.items[0].price, "number");
+    await db.query("update vendor_access set role='staff' where shop_id=$1 and email='vendor@example.test'", [shop]);
+    const staffTicket = await readTicket();
+    assert.equal(staffTicket.amount_paise, null);
+    assert.equal(staffTicket.refund, null);
+    assert.equal("price" in staffTicket.items[0], false);
+    const [storedTicket] = await portal(vendor, vendorLogin, "select items from vendor_orders where id=$1", [notificationOrder]);
+    assert.equal("price" in storedTicket.items[0], false);
     const otherShop = (await db.query("select id from vendor_shops where id<>$1 limit 1",[shop])).rows[0].id;
     await assert.rejects(portal(vendor, vendorLogin, "select vendor_order_feed($1)", [otherShop]));
     await db.query("delete from vendor_access where shop_id=$1 and email='vendor@example.test'", [shop]);
