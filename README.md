@@ -42,7 +42,7 @@ Apply `202611240003_payment_integrity.sql`, `202611240004_vendor_access.sql`, an
 
 Live commerce and Vercel production deployments require both Turnstile keys for student signup and public reviews. Include the student hostname in the widget settings. Both forms verify the hostname and action before consuming submission quotas. Local preview can run with both keys blank.
 
-Run `npm run preflight` with the target environment variables before deploying. The production Vercel build runs the check automatically. Apply the December 1 recovery, pickup and vendor visibility, and refund reference migrations in filename order after the existing migrations. Use the production project's migration history to identify any earlier unapplied files.
+Run `npm run preflight` with the target environment variables before deploying. The production Vercel build runs the check automatically. Apply the December 1 recovery and pickup and vendor visibility migrations in filename order after the existing migrations. Use the production project's migration history to identify any earlier unapplied files.
 
 ## Production sign-in on Vercel
 

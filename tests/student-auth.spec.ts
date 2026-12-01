@@ -168,7 +168,7 @@ test("a signed capture webhook verifies the provider payment before recording it
       expect(response.status()).toBe(suffix==="Split" ? 204 : 202);
     }
     expect(events.slice(1)).toEqual([{event_id:"entity:test:refund.processed:rfnd_Split",kind:"refund.processed",
-      payment_id:"pay_Split",gateway_order:null,amount:100,currency:"INR",key_mode:"test",refund_reference:"rfnd_Split"}]);
+        payment_id:"pay_Split",gateway_order:null,amount:100,currency:"INR",key_mode:"test"}]);
   } finally {
     await new Promise<void>(resolve => fixture.close(() => resolve()));
   }

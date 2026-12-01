@@ -407,7 +407,6 @@ test("historical applications and storefronts migrate, and a fourth shop can pub
     await migrate("202611240004_vendor_access");
     await migrate("202611240005_owner_admin");
     await migrate("202612010002_pickup_and_vendor_visibility");
-    await migrate("202612010003_atomic_refund_reference");
     const candidates = await db.query(`with schedule as (
       select jsonb_populate_record(s,'{"opens":"20:07","closes":"02:31","weekly_hours":{},"pickup_minutes":15,
         "advance_minutes":360,"last_pickup_minutes":0,"vendor_paused":false,"enabled":true,"published":true,
@@ -511,16 +510,6 @@ test("historical applications and storefronts migrate, and a fourth shop can pub
     assert.equal("price" in staffTicket.items[0], false);
     const [storedTicket] = await portal(vendor, vendorLogin, "select items from vendor_orders where id=$1", [notificationOrder]);
     assert.equal("price" in storedTicket.items[0], false);
-    await db.query("update commerce_orders set refund='Requested' where id=$1", [notificationOrder]);
-    const pendingRefund = (await db.query(`select commerce_record_refund(provider_payment,amount_paise,'Pending','rfnd_PendingVerified') as ok
-      from commerce_orders where id=$1`, [notificationOrder])).rows[0].ok;
-    assert.equal(pendingRefund, true);
-    assert.deepEqual((await db.query("select refund,provider_refund from commerce_orders where id=$1", [notificationOrder])).rows[0],
-      { refund: "Pending", provider_refund: "rfnd_PendingVerified" });
-    const recordedRefund = (await db.query(`select commerce_record_refund(provider_payment,amount_paise,'Succeeded','rfnd_MerchantVerified') as ok
-      from commerce_orders where provider_payment='pay_External'`)).rows[0].ok;
-    assert.equal(recordedRefund, true);
-    assert.equal((await db.query("select provider_refund from commerce_orders where provider_payment='pay_External'")).rows[0].provider_refund, "rfnd_MerchantVerified");
     const otherShop = (await db.query("select id from vendor_shops where id<>$1 limit 1",[shop])).rows[0].id;
     await assert.rejects(portal(vendor, vendorLogin, "select vendor_order_feed($1)", [otherShop]));
     await db.query("delete from vendor_access where shop_id=$1 and email='vendor@example.test'", [shop]);
