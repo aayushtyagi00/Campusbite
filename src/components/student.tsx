@@ -28,6 +28,7 @@ export function StudentPage({ section, id, history, siteKey, catalogUnavailable 
 
 function Explore({ section, siteKey, catalogUnavailable }: { section: string; siteKey?: string; catalogUnavailable: boolean }) {
   const data = usePreview();
+  const ready = usePreviewReady();
   const now = previewTime(data, useClock());
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("All");
@@ -84,7 +85,7 @@ function Explore({ section, siteKey, catalogUnavailable }: { section: string; si
         {!courtVendors.length ? <Empty title="No vendors listed at this food court yet">
           {otherCourts.length > 0 && <>
             <p>Choose another food court to browse available vendors.</p>
-            <div className="chips">{otherCourts.map(court => <button type="button" className="button secondary" key={court.id}
+            <div className="chips">{otherCourts.map(court => <button type="button" className="button secondary" key={court.id} disabled={!ready}
               onClick={() => update(current => ({ ...current, foodCourt: court.id }))}>Show {court.name} vendors</button>)}</div>
           </>}
         </Empty> : !vendors.length && <Empty title="No stalls found"><p>Try a different dish or category.</p><button className="button secondary" onClick={() => { setQuery(""); setCategory("All"); }}>Clear filters</button></Empty>}
