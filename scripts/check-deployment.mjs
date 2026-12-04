@@ -46,7 +46,8 @@ if (challengesRequired) {
 }
 
 const jobSecret = value("COMMERCE_JOB_SECRET");
-if (live || jobSecret) {
+const checkoutConfigured = ["RAZORPAY_KEY_ID", "RAZORPAY_KEY_SECRET", "RAZORPAY_WEBHOOK_SECRET"].every(value);
+if (jobSecret || (live && checkoutConfigured)) {
   if (!jobSecret || !/^[A-Za-z0-9._~+/-]+=*$/.test(jobSecret))
     problems.push("Set COMMERCE_JOB_SECRET to a random bearer token for the commerce scheduler, such as a hex token.");
 }
