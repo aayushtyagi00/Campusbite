@@ -38,8 +38,8 @@ export async function signInWithStaffPassword(area: StaffArea, _previous: FormSt
   const service = staffService();
   const attempt = staffAuthAttempt();
   if (!service || !attempt) return failure(unavailable);
-  if (!await allowNetworkAttempt(service, "staff-password-network", 90, 900) ||
-      !await vendorInvited(service, email) || !await allowAttempt(service, "staff-password", email, 12, 900)) return failure(invalidCredentials);
+  if (!await allowNetworkAttempt(service, "staff-password-network", 90, 900, async () =>
+    await vendorInvited(service, email) && await allowAttempt(service, "staff-password", email, 12, 900))) return failure(invalidCredentials);
   const { data, error } = await attempt.auth.signInWithPassword({ email, password });
   if (error || !data.session) return failure(invalidCredentials);
   if (!await invitedVendorUser(service, data.user, email) || !await registerVendorLogin(service, data.session)) {
@@ -87,9 +87,9 @@ export async function requestStaffPasswordCode(area: StaffArea, _previous: CodeS
   const service = staffService();
   const client = staffAuthAttempt();
   if (!service || !client) return failure(unavailable);
-  if (await allowNetworkAttempt(service, "staff-code-network", 60, 900) && await vendorInvited(service, email) &&
-    await allowAttempt(service, "staff-code-cooldown", email, 1, 60) &&
-    await allowAttempt(service, "staff-code-hour", email, 5, 3600)) {
+  if (await allowNetworkAttempt(service, "staff-code-network", 60, 900, async () =>
+    await vendorInvited(service, email) && await allowAttempt(service, "staff-code-cooldown", email, 1, 60) &&
+    await allowAttempt(service, "staff-code-hour", email, 5, 3600))) {
     const { error } = await client.auth.signInWithOtp({ email, options: { shouldCreateUser: true } });
     if (error) console.error("Staff password code delivery failed", error.code);
   }
@@ -109,8 +109,8 @@ export async function saveStaffPassword(area: StaffArea, _previous: FormState, f
   const service = staffService();
   const client = staffAuthAttempt();
   if (!service || !client) return failure(unavailable);
-  if (!await allowNetworkAttempt(service, "staff-verify-network", 90, 900) ||
-      !await vendorInvited(service, email) || !await allowAttempt(service, "staff-verify", email, 8, 900)) {
+  if (!await allowNetworkAttempt(service, "staff-verify-network", 90, 900, async () =>
+    await vendorInvited(service, email) && await allowAttempt(service, "staff-verify", email, 8, 900))) {
     return failure(invalidCode);
   }
   const { data, error } = await client.auth.verifyOtp({ email, token, type: "email" });

@@ -10,10 +10,11 @@ import { Checkout, StudentOrders } from "./student-flow";
 import type { StudentOrderHistory } from "@/lib/student-order-types";
 import { Quantity } from "./quantity";
 import { CampusReviews } from "./campus-reviews";
-import { usePickupAvailability } from "./use-pickup-availability";
 import { HomeGuide } from "./home-guide";
 
-export function StudentPage({ section, id, history, siteKey }: { section: string; id?: string; history?: StudentOrderHistory; siteKey?: string }) {
+export function StudentPage({ section, id, history, siteKey, catalogUnavailable = false }: {
+  section: string; id?: string; history?: StudentOrderHistory; siteKey?: string; catalogUnavailable?: boolean;
+}) {
   switch (section) {
     case "about": return <About />;
     case "stalls": return <Menu key={id} id={id} />;
@@ -21,19 +22,21 @@ export function StudentPage({ section, id, history, siteKey }: { section: string
     case "bag": return <Checkout />;
     case "checkout": return <Checkout checkout history={history} />;
     case "orders": return <StudentOrders history={history ?? { signedIn: false, orders: [] }} />;
-    default: return <Explore key={section} section={section} siteKey={siteKey} />;
+    default: return <Explore key={section} section={section} siteKey={siteKey} catalogUnavailable={catalogUnavailable} />;
   }
 }
 
-function Explore({ section, siteKey }: { section: string; siteKey?: string }) {
+function Explore({ section, siteKey, catalogUnavailable }: { section: string; siteKey?: string; catalogUnavailable: boolean }) {
   const data = usePreview();
   const now = previewTime(data, useClock());
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("All");
   const home = section === "home";
   const court = section === "court";
-  const selectedCourt = (data.courts ?? foodCourts).find(item => item.id === data.foodCourt) ?? foodCourts[0];
+  const courts = data.courts ?? foodCourts;
+  const selectedCourt = courts.find(item => item.id === data.foodCourt) ?? foodCourts[0];
   const courtVendors = stallsAtCourt(data.stalls, selectedCourt.id);
+  const otherCourts = courtVendors.length ? [] : courts.filter(court => court.id !== selectedCourt.id && stallsAtCourt(data.stalls, court.id).length);
   const availableCategories = [...new Set(data.products.filter(item => !item.archived && courtVendors.some(shop=>shop.id===item.stall)).map(item=>item.category))].sort();
   const selectedCategory = availableCategories.includes(category) ? category : "All";
   const needle = query.trim().toLowerCase();
@@ -65,8 +68,9 @@ function Explore({ section, siteKey }: { section: string; siteKey?: string }) {
         <h1>{court ? "Campus Food Courts" : "Order Online"}</h1>
         <p>Choose a café or food vendor to see its menu, then select a pickup time at checkout.</p>
       </section>}
-    {data.orderingPaused && <p className="notice" role="status">Campus ordering is paused. You can still browse the menus.</p>}
-    <div className="explore-layout" id="campus-vendors">
+    {catalogUnavailable && <p className="notice" role="status" id="campus-vendors">Campus menus are temporarily unavailable. Try again shortly.</p>}
+    {!catalogUnavailable && data.orderingPaused && <p className="notice" role="status">Campus ordering is paused. You can still browse the menus.</p>}
+    {!catalogUnavailable && <div className="explore-layout" id="campus-vendors">
       <div className="discover">
         <label className="search"><Search size={23} /><input type="search" placeholder="Find a stall or a dish" aria-label="Find a stall or a dish" value={query} onChange={event => setQuery(event.target.value)} /></label>
         <h2 className="filter-heading">Categories</h2>
@@ -78,13 +82,16 @@ function Explore({ section, siteKey }: { section: string; siteKey?: string }) {
         <div className="section-head"><div><h2>{home ? "Campus cafés & food vendors" : "Choose a vendor"} <span>({vendors.length})</span></h2><p>{home ? `Browse pickup options at ${selectedCourt.name}.` : "Select a vendor to view its menu."}</p></div></div>
         <div className="stall-grid">{vendors.map(stall => <StallCard key={stall.id} stall={stall} now={now} />)}</div>
         {!courtVendors.length ? <Empty title="No vendors listed at this food court yet">
-          {data.stalls.length > 0 && <p>Choose another food court to browse available vendors.</p>}
-          {selectedCourt.id !== defaultFoodCourt && stallsAtCourt(data.stalls, defaultFoodCourt).length > 0 && <button className="button secondary" onClick={() => update(current => ({ ...current, foodCourt: defaultFoodCourt }))}>Show UniMall vendors</button>}
+          {otherCourts.length > 0 && <>
+            <p>Choose another food court to browse available vendors.</p>
+            <div className="chips">{otherCourts.map(court => <button type="button" className="button secondary" key={court.id}
+              onClick={() => update(current => ({ ...current, foodCourt: court.id }))}>Show {court.name} vendors</button>)}</div>
+          </>}
         </Empty> : !vendors.length && <Empty title="No stalls found"><p>Try a different dish or category.</p><button className="button secondary" onClick={() => { setQuery(""); setCategory("All"); }}>Clear filters</button></Empty>}
       </div>
-    </div>
+    </div>}
     {home && <>
-      <div className="desktop-home-guide"><HomeGuide court={selectedCourt.name} vendors={courtVendors} products={data.products} /></div>
+      {!catalogUnavailable && <div className="desktop-home-guide"><HomeGuide court={selectedCourt.name} vendors={courtVendors} products={data.products} /></div>}
       <CampusReviews siteKey={siteKey} />
     </>}
   </>;
@@ -136,18 +143,18 @@ function StallCard({ stall, now }: { stall: Stall; now: number }) {
   const data = usePreview();
   const menu = data.products.filter(item => item.stall === stall.id && !item.archived && !item.soldOut);
   const fastest = menu.reduce<Product | undefined>((item, candidate) => !item || candidate.prep < item.prep ? candidate : item, undefined);
-  const quote = usePickupAvailability(data.live && fastest && !stall.paused && !data.orderingPaused
-    ? JSON.stringify({stall:stall.id,items:[{id:fastest.id,qty:1,price:fastest.price}]}) : null, 0, false);
-  const firstSlot = data.orderingPaused ? undefined : data.live ? quote?.slots.find(slot => slot.start > now)
-    : now && fastest ? pickupSlots(stall, [{ prep: fastest.prep, qty: 1 }], data.orders, now)[0] : undefined;
+  const firstSlot = now && fastest && !data.orderingPaused
+    ? pickupSlots(stall, [{ prep: fastest.prep, qty: 1 }], data.live ? [] : data.orders, now)[0]
+    : undefined;
+  const pickupLabel = data.live ? "Estimated pickup from" : "Pickup from";
   const price = menu.length ? Math.min(...menu.map(item => item.price)) : null;
   return <Link className="stall-card" href={`/stalls/${stall.id}`}>
     <div className="stall-image"><Photo name={stall.photo} /><span className="stall-location">{stall.location.split(" · ")[0]}</span>
-      <Status tone={firstSlot ? "good" : ""}>{firstSlot ? "Pickup available" : "Browse menu"}</Status></div>
+      <Status tone={firstSlot ? "good" : ""}>{firstSlot ? (data.live ? "Scheduled pickup" : "Pickup available") : "Browse menu"}</Status></div>
     <div className="stall-body">
       <div className="row between"><h3>{stall.name}</h3>{price !== null && <strong className="from">From {money(price)}</strong>}</div>
       <p>{stall.cuisine}</p>
-      <div className="pickup-label"><Zap size={17} /> {firstSlot ? `Pickup from ${slotLabel(firstSlot)}` : "See stall hours"} <ArrowRight size={16} className="push" /></div>
+      <div className="pickup-label"><Zap size={17} /> {firstSlot ? `${pickupLabel} ${slotLabel(firstSlot)}` : "See stall hours"} <ArrowRight size={16} className="push" /></div>
       <p className="food-list"><Utensils size={15} /> {menu.slice(0, 2).map(item => item.name).join(", ") || "Menu updates coming soon"}</p>
     </div>
   </Link>;

@@ -1,31 +1,48 @@
 import "server-only";
 
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
+import type { AuthError } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 import { portalOrigin } from "./auth-redirect";
+import { publicAuthConfigurationProblem, publicAuthProject } from "./deployment-config.mjs";
 import { studentProfile } from "./student-profile";
 
 export const studentCookie = "campusbite-student-auth";
+export const isStudentSessionCookie = (name: string) => name === studentCookie || name.startsWith(studentCookie + ".");
 export const studentReturnCookie = "campusbite-student-return";
-export const liveCommerce = () => process.env.CAMPUSBITE_MODE === "live";
+export { liveCommerceMode as liveCommerce } from "./deployment-config.mjs";
+const reportedAuthProblems = new Set<string>();
+
+function reportPublicAuthProblem(problem: string) {
+  if (reportedAuthProblems.has(problem)) return;
+  reportedAuthProblems.add(problem);
+  console.error("CampusBite public Auth configuration: " + problem);
+}
+
+export function reportPublicSignupError(error: AuthError) {
+  if (error.status === 403 && error.message === "Staff registration is by invitation only.") {
+    reportPublicAuthProblem("The public Auth project is running the staff-only Before User Created hook. Disable it on the public project. Keep the staff hook on a dedicated staff project only.");
+  } else if (error.code === "signup_disabled") {
+    reportPublicAuthProblem("Enable public signup in the Auth project used by students and vendor applicants.");
+  }
+}
 
 export async function clearStudentCookies() {
   const jar = await cookies();
   for (const { name } of jar.getAll()) {
-    if (name === studentCookie || name.startsWith(studentCookie + ".") || name.startsWith(studentCookie + "-")) jar.delete(name);
+    if (isStudentSessionCookie(name) || name.startsWith(studentCookie + "-")) jar.delete(name);
   }
   jar.set(studentReturnCookie, "", { path: "/auth/student/callback", maxAge: 0 });
 }
 
 export function studentSettings() {
-  const studentUrl = process.env.STUDENT_SUPABASE_URL?.trim();
-  const studentKey = process.env.STUDENT_SUPABASE_PUBLISHABLE_KEY?.trim();
-  const separate = Boolean(studentUrl || studentKey);
-  const url = separate ? studentUrl : process.env.SUPABASE_URL?.trim();
-  const key = separate ? studentKey : process.env.SUPABASE_PUBLISHABLE_KEY?.trim();
-  const origin = portalOrigin("student");
-  if (!url || !key) return null;
-  return { url, key, origin };
+  const problem = publicAuthConfigurationProblem();
+  if (problem) {
+    reportPublicAuthProblem(problem);
+    return null;
+  }
+  const project = publicAuthProject();
+  return project ? { ...project, origin: portalOrigin("student") } : null;
 }
 
 export function createStudentClient(

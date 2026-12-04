@@ -153,6 +153,7 @@ test("historical applications and storefronts migrate, and a fourth shop can pub
   // If the grid was moved past midnight, the horizon may end before the next slot.
   if ((localMinute>1410 || localMinute+35<=1439) && slot+20*minute<Date.now()+60*minute) assert.equal((await reserve(slot+20*minute,15)).rows[0].duration,15);
   await migrate("202611200003_pickup_availability_inventory");
+  await migrate("202611200004_student_recovery");
   await t.test("shared availability, expiring stock holds and late capture use the original window",async()=>{
     const {randomUUID}=await import("node:crypto");
     await assert.rejects(vendorQuery("select commerce_pickup_availability('fourth-kitchen','[]')"),/permission denied/);
@@ -406,7 +407,9 @@ test("historical applications and storefronts migrate, and a fourth shop can pub
     `);
     await migrate("202611240004_vendor_access");
     await migrate("202611240005_owner_admin");
+    await migrate("202612010001_recovery_delivery");
     await migrate("202612010002_pickup_and_vendor_visibility");
+    await migrate("202612040001_recovery_retry_throttle");
     const candidates = await db.query(`with schedule as (
       select jsonb_populate_record(s,'{"opens":"20:07","closes":"02:31","weekly_hours":{},"pickup_minutes":15,
         "advance_minutes":360,"last_pickup_minutes":0,"vendor_paused":false,"enabled":true,"published":true,

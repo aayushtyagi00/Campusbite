@@ -11,13 +11,15 @@ test("student saves preferences and resets by code or by email link on a second 
   await db.exec("create schema campusbite_private; create role anon; create role authenticated; create role service_role");
   await db.exec(await readFile("supabase/migrations/202611200004_student_recovery.sql", "utf8"));
   await db.exec(await readFile("supabase/migrations/202612010001_recovery_delivery.sql", "utf8"));
+  await db.exec(await readFile("supabase/migrations/202612040001_recovery_retry_throttle.sql", "utf8"));
+  await db.exec(await readFile("supabase/migrations/202612040003_recovery_eligible_traffic.sql", "utf8"));
   const user = { id: "00000000-0000-4000-8000-000000000087", email: "student@example.test",
     email_confirmed_at: new Date().toISOString(), user_metadata: { campusbite_name: "Student" } };
   const session = { access_token: "fixture-student-access", refresh_token: "fixture-student-refresh",
     expires_in: 3600, expires_at: Math.floor(Date.now()/1000)+3600, token_type: "bearer", user };
   const rpc = {
     student_prepare_recovery: ["email_hash","ip_hash","challenge_passed"],
-    student_activate_recovery: ["attempt"],
+    student_finish_recovery_delivery: ["attempt","delivered"],
     student_check_recovery: ["attempt","email_hash","lease"],
     student_finish_check: ["attempt","lease","verified_email_hash","proof_hash","sealed_token","transient"],
     student_consume_recovery: ["attempt","proof_hash"],
@@ -25,6 +27,8 @@ test("student saves preferences and resets by code or by email link on a second 
   const tokenHash = "1".repeat(64);
   let syncedPreferences:unknown;
   let redirect = "", checks = 0, changes = 0, used = false;
+  let schemaCompatible = false, emailRequests = 0;
+  let rejectDelivery = true;
   const trafficKeys: string[] = [];
   const trafficHash = (value: string) => createHmac("sha256","test-server-key").update("student-recovery/"+value).digest("hex");
   const fixture = createServer(async (req,res) => {
@@ -39,13 +43,26 @@ test("student saves preferences and resets by code or by email link on a second 
         syncedPreferences=body;
         return res.writeHead(204).end();
       }
+      if (fn === "student_finish_recovery_delivery" && req.method === "GET") {
+        if (!schemaCompatible) return res.writeHead(404).end(JSON.stringify({code:"PGRST202"}));
+        const row = await db.query<{result:boolean}>("select public.student_finish_recovery_delivery($1,$2) as result", [
+          url.searchParams.get("attempt"), url.searchParams.get("delivered"),
+        ]);
+        return res.end(JSON.stringify(row.rows[0].result));
+      }
       if (Object.hasOwn(rpc,fn)) {
         if (fn === "student_prepare_recovery") trafficKeys.push(body.ip_hash);
         const args = rpc[fn];
         const row = await db.query<{result:unknown}>("select public."+fn+"("+args.map((_,i)=>"$"+(i+1)).join(",")+") as result",args.map(k=>body[k]));
         return res.end(JSON.stringify(row.rows[0].result));
       }
-      if (url.pathname === "/auth/v1/recover") { redirect=url.searchParams.get("redirect_to") || ""; used=false; return res.end("{}"); }
+      if (url.pathname === "/auth/v1/recover") {
+        emailRequests++;
+        if (rejectDelivery) return res.writeHead(503).end(JSON.stringify({message:"Fixture delivery outage"}));
+        redirect=url.searchParams.get("redirect_to") || "";
+        used=false;
+        return res.end("{}");
+      }
       if (url.pathname === "/auth/v1/verify") {
         checks++;
         if (!used && body.type==="recovery" && (body.token==="123456" || body.token_hash===tokenHash)) {
@@ -83,6 +100,21 @@ test("student saves preferences and resets by code or by email link on a second 
     expect((await context.cookies()).some(cookie=>cookie.name.startsWith("campusbite-student-auth"))).toBe(false);
     await page.goto("/account");
     await expect(page.getByRole("link",{name:"Sign in or register"})).toBeVisible();
+    const failedDelivery = await other.newPage();
+    await failedDelivery.goto("/recovery");
+    await failedDelivery.getByLabel("Email",{exact:true}).fill(user.email);
+    await failedDelivery.getByRole("button",{name:"Email a code"}).click();
+    await expect(failedDelivery.getByText("Recovery is temporarily unavailable. Please try again.")).toBeVisible();
+    expect(emailRequests).toBe(0);
+    expect((await db.query("select * from campusbite_private.student_recoveries")).rows).toEqual([]);
+    schemaCompatible = true;
+    await failedDelivery.getByRole("button",{name:"Email a code"}).click();
+    await expect(failedDelivery.getByText(/Email delivery is temporarily unavailable/)).toBeVisible();
+    await expect(failedDelivery.getByRole("button",{name:/Resend in/})).toBeDisabled();
+    await failedDelivery.close();
+    await db.exec("update campusbite_private.student_recoveries set requested_at=requested_at-interval '31 seconds'");
+    rejectDelivery = false;
+
     const send = async () => {
       await page.goto("/recovery");
       await page.getByLabel("Email",{exact:true}).fill(user.email);
@@ -91,7 +123,7 @@ test("student saves preferences and resets by code or by email link on a second 
       expect(redirect).toMatch(/^http:\/\/127\.0\.0\.1:3109\/recovery\/[\da-f-]{36}$/);
     };
     await send();
-    expect(trafficKeys).toEqual([trafficHash("network-unavailable/shared")]);
+    expect(trafficKeys).toEqual(Array(2).fill(trafficHash("network-unavailable/shared")));
     await page.reload();
     await expect(page.getByRole("button",{name:/Resend in/})).toBeDisabled();
     await page.getByLabel("Verification code").fill("123456");
@@ -106,10 +138,11 @@ test("student saves preferences and resets by code or by email link on a second 
     await page.getByLabel("Confirm new password").fill("new-password-123");
     await page.getByRole("button",{name:"Save new password"}).click();
     await expect(page.getByRole("heading",{name:"Password updated"})).toBeVisible();
-    await db.exec("update campusbite_private.student_recoveries set requested_at=requested_at-interval '61 seconds'");
+    await db.exec(`update campusbite_private.student_recoveries set requested_at=requested_at-interval '61 seconds',
+      delivered_at=delivered_at-interval '61 seconds'`);
     await page.setExtraHTTPHeaders({ "x-real-ip": "192.0.2.45" });
     await send();
-    expect(trafficKeys[1]).toBe(trafficHash("ip/192.0.2.45"));
+    expect(trafficKeys[2]).toBe(trafficHash("ip/192.0.2.45"));
     const linkPath = new URL(redirect).pathname;
     const second = await other.newPage();
     await second.goto(linkPath+"#recovery="+tokenHash);

@@ -23,7 +23,7 @@ export default defineConfig({
     reuseExistingServer: false,
     timeout: 120_000,
   }, {
-    command: "node --require ./tests/razorpay-fixture.cjs scripts/start.mjs --port 3109",
+    command: "node --require ./tests/razorpay-fixture.cjs --require ./tests/applicant-challenge-fixture.cjs scripts/start.mjs --port 3109",
     url: "http://127.0.0.1:3109/auth/student/callback",
     env: {
       CAMPUSBITE_MODE: "live",

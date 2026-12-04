@@ -1,11 +1,13 @@
+import type { NextRequest } from "next/server";
 import { commerceDb, orderUuid } from "@/lib/commerce";
-import { liveCommerce, studentIdentity } from "@/lib/student-auth";
+import { isStudentSessionCookie, liveCommerce, studentIdentity } from "@/lib/student-auth";
 import { basketLimit } from "@/lib/campus";
 import { readLimitedBody } from "@/lib/request-body";
-import { allowNetworkAttempt } from "@/lib/staff/access";
+import { requestNetwork } from "@/lib/request-network";
+import { allowAttempt } from "@/lib/staff/access";
 import { staffService } from "@/lib/staff/supabase";
 
-export async function POST(request: Request) {
+export async function POST(request: NextRequest) {
   if (!liveCommerce()) return new Response(null,{status:404});
   let body;
   try {
@@ -22,12 +24,16 @@ export async function POST(request: Request) {
   try {
     const service = staffService();
     if (!service) return new Response(null, { status: 503 });
-    const permitted = await allowNetworkAttempt(service, "pickup-availability", 1800, 60, 120);
+    const network = await requestNetwork();
+    const hasSession = request.cookies.getAll().some(({ name }) => isStudentSessionCookie(name));
+    const fallbackStudent = !network && hasSession ? await studentIdentity(true) : null;
+    const quotaKey = network ?? (fallbackStudent ? "student:" + fallbackStudent.id : "network-unavailable");
+    const permitted = await allowAttempt(service, "pickup-availability", quotaKey, fallbackStudent ? 60 : 1800, 60);
     if (permitted === null) return new Response(null, { status: 503 });
     if (!permitted)
       return new Response(null, { status: 429, headers: { "Retry-After": "60" } });
     const requestId = typeof body.requestId==="string" && orderUuid.test(body.requestId) ? body.requestId : null;
-    const student = requestId ? await studentIdentity(true) : null;
+    const student = requestId && hasSession ? (network ? await studentIdentity(true) : fallbackStudent) : null;
     const {data,error} = await commerceDb().rpc("commerce_pickup_availability",{
       stall:body.stall, items:items.map(({id,qty,price})=>({id,qty,price})), actor:student?.id ?? null, request:requestId,
     });

@@ -8,6 +8,7 @@ test("only the configured ingress supplies the client address", () => {
   });
   expect(proxyAddressResolver(false)(headers)).toBeNull();
   expect(proxyAddressResolver(false, "host")(headers)).toBeNull();
+  expect(proxyAddressResolver(false, "x-real-ip", "10.0.0.0/8")(headers)).toBeNull();
   expect(proxyAddressResolver(true, "x-real-ip")(headers)).toBe("192.0.2.1");
   headers.delete("x-vercel-forwarded-for");
   expect(proxyAddressResolver(true, "x-real-ip")(headers)).toBeNull();
@@ -30,4 +31,6 @@ test("forwarded chains stop at the nearest untrusted hop", () => {
   expect(resolve(chain("10.1.1.1"))).toBeNull();
   expect(proxyAddressResolver(false, "x-forwarded-for")(chain("192.0.2.1, 192.0.2.2"))).toBe("192.0.2.2");
   expect(proxyAddressResolver(false, "x-forwarded-for", "10.0.0.1/33")(chain("192.0.2.1"))).toBeNull();
+  expect(proxyAddressResolver(false, "x-forwarded-for", "0.0.0.0/0")(chain("192.0.2.1"))).toBeNull();
+  expect(proxyAddressResolver(false, "x-forwarded-for", "::ffff:10.0.0.0/104")(chain("192.0.2.1, ::ffff:10.1.1.1"))).toBe("192.0.2.1");
 });

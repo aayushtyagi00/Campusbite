@@ -88,6 +88,7 @@ export async function savePickupPolicy(shop:string, revision:number, _:FormState
 }
 
 export async function saveCategory(shop: string, previous: string, _: FormState, form: FormData) {
+  if (typeof shop !== "string" || !orderUuid.test(shop)) return failure("Reload the latest menu.");
   const session = await vendorSession(true);
   if (!session) return failure("Sign in again.");
   const name = field(form,"name");

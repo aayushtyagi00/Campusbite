@@ -5,6 +5,7 @@ import type { StaffArea } from "@/lib/staff/database";
 import { StaffSignInForm } from "./staff-forms";
 import { ApplicantEntry } from "./applicant-entry";
 import { applicantSession } from "@/lib/vendor-applicant";
+import { turnstileConfiguration } from "@/lib/deployment-config.mjs";
 import { Back, Brand, Notice, Photo } from "./ui";
 
 export async function VendorHome() {
@@ -32,7 +33,7 @@ export async function VendorHome() {
         <h2 className="row"><ClipboardList size={20} /> Apply as a Vendor</h2>
         <p>Save your business details and documents, then submit them for review. You can return here to check a decision or make corrections.</p>
         {!configured && <Notice>Application submissions are unavailable until the portal is configured.</Notice>}
-        <ApplicantEntry disabled={!configured} email={applicant?.email} />
+        <ApplicantEntry disabled={!configured} email={applicant?.email} siteKey={turnstileConfiguration().siteKey} />
       </section>
     </main>
   </>;

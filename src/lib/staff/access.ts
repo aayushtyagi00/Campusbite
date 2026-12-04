@@ -62,7 +62,14 @@ export async function allowAttempt(service: StaffService, bucket: string, key: s
   return error ? null : data === true;
 }
 
-export async function allowNetworkAttempt(service: StaffService, bucket: string, limit: number, seconds: number, fallbackLimit = Math.min(limit, 30)) {
+export async function allowNetworkAttempt(service: StaffService, bucket: string, limit: number, seconds: number,
+  allowAccount: () => Promise<boolean | null>, onUnattributedLimit?: () => Promise<boolean>) {
   const network = await requestNetwork();
-  return allowAttempt(service, bucket, network ?? "network-unavailable", network ? limit : fallbackLimit, seconds);
+  if (network && !await allowAttempt(service, bucket, network, limit, seconds)) return false;
+  if (!await allowAccount()) return false;
+  if (network !== null) return true;
+  // The fallback covers the whole site. Only requests within their account limit use it.
+  const permitted = await allowAttempt(service, bucket, "network-unavailable", Math.max(limit, 600), seconds);
+  if (permitted === false && onUnattributedLimit) return onUnattributedLimit();
+  return permitted === true;
 }

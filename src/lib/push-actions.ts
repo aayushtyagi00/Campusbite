@@ -2,6 +2,7 @@
 
 import { cookies } from "next/headers";
 import { randomUUID } from "node:crypto";
+import { portalOrigin } from "./auth-redirect";
 import { clearDeviceAlerts } from "./push-device";
 import { adminSession, allowAttempt } from "./staff/access";
 import { staffService } from "./staff/supabase";
@@ -46,8 +47,9 @@ export async function registerPush(audience:"student"|"vendor"|"admin", shop:str
   const {error}=await commerceDb().from("push_subscriptions").upsert({endpoint:url.href,revoke_token:token,keys:{auth,p256dh},
     student_id,email,shop_id,staff_session_id,audience,order_alerts,refund_alerts,updated_at:new Date().toISOString()});
   if (error) return false;
-  (await cookies()).set("campusbite-alerts-"+(audience==="student"?"student":"staff"),token,{
-    httpOnly:true,secure:process.env.NODE_ENV==="production",sameSite:"lax",path:"/",maxAge:31536000,
+  const portal = audience === "student" ? "student" : "staff";
+  (await cookies()).set("campusbite-alerts-" + portal,token,{
+    httpOnly:true,secure:!portalOrigin(portal)?.startsWith("http:"),sameSite:"lax",path:"/",maxAge:31536000,
   });
   return true;
 }

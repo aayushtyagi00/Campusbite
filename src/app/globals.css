@@ -492,7 +492,10 @@ svg { flex-shrink: 0; }
   from { transform: scaleX(0); }
   to { transform: scaleX(.85); }
 }
+.mfa-spinner { animation: mfa-spin .8s linear infinite; }
+@keyframes mfa-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
+  .mfa-spinner { animation: none; }
   .navigation-hint { animation: none; }
 }
 

@@ -3,21 +3,23 @@ import { randomBytes } from "node:crypto";
 import { type NextRequest, NextResponse } from "next/server";
 import type { StaffDatabase } from "@/lib/staff/database";
 import { isStaffCookie, staffSettings } from "@/lib/staff/supabase";
-import { createStudentClient, studentCookie, studentSettings } from "@/lib/student-auth";
-import { contentSecurityPolicy } from "@/lib/security-headers";
+import { createStudentClient, isStudentSessionCookie, studentSettings } from "@/lib/student-auth";
+import { contentSecurityPolicy, fallbackContentSecurityPolicy } from "@/lib/security-headers";
+import { hstsPolicy } from "@/lib/deployment-config.mjs";
 
 export async function proxy(request: NextRequest) {
   const path = request.nextUrl.pathname;
   const section = path.split("/")[1];
-  const isPage = section !== "api" && section !== "auth" && !path.includes(".");
-  const policy = isPage ? contentSecurityPolicy(randomBytes(16).toString("base64")) : null;
+  const fallback = fallbackContentSecurityPolicy(path);
+  const policy = fallback ?? contentSecurityPolicy(randomBytes(16).toString("base64"));
   const continueRequest = () => {
     const headers = new Headers(request.headers);
-    if (policy) headers.set("Content-Security-Policy", policy);
+    if (fallback) headers.delete("Content-Security-Policy");
+    else headers.set("Content-Security-Policy", policy);
     const response = NextResponse.next({ request: { headers } });
-    if (policy) response.headers.set("Content-Security-Policy", policy);
-    if (request.nextUrl.protocol === "https:" || process.env.VERCEL === "1") {
-      response.headers.set("Strict-Transport-Security", "max-age=63072000; includeSubDomains");
+    response.headers.set("Content-Security-Policy", policy);
+    if (process.env.CAMPUSBITE_HTTPS_ONLY === "1" || process.env.VERCEL === "1") {
+      response.headers.set("Strict-Transport-Security", hstsPolicy);
     }
     return response;
   };
@@ -26,7 +28,7 @@ export async function proxy(request: NextRequest) {
     (path !== "/vendor/onboarding" || !request.nextUrl.searchParams.get("shop")));
   if (applicantPage || ["orders", "checkout", "account", "sign-in", "recovery"].includes(section)) {
     const settings = studentSettings();
-    if (settings && request.method === "GET" && request.cookies.getAll().some(({ name }) => name === studentCookie || name.startsWith(studentCookie + "."))) {
+    if (settings && request.method === "GET" && request.cookies.getAll().some(({ name }) => isStudentSessionCookie(name))) {
       const client = createStudentClient(settings, () => request.cookies.getAll(), entries => {
         for (const { name, value } of entries) request.cookies.set(name, value);
         response = continueRequest();

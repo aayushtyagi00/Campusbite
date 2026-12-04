@@ -196,17 +196,28 @@ test("vendor staff can refresh and act on a shop order, and managers can edit th
     await page.getByText("Weekly hours (IST)").click();
     await expect(page.getByText("11:05–15:00")).toBeVisible();
     await expect(page.getByText("Closed",{exact:true})).toBeVisible();
+    let availabilityRequests = 0;
+    page.on("request", request => {
+      if (new URL(request.url()).pathname === "/api/pickup-availability") availabilityRequests++;
+    });
     await page.goto("/order-online");
     await page.getByRole("button",{name:"House teas",exact:true}).click();
     await expect(page.getByRole("heading",{name:"Campus Kitchen"}).first()).toBeVisible();
+    await page.evaluate(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+      window.dispatchEvent(new Event("online"));
+      await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+    });
+    expect(availabilityRequests).toBe(0);
     await page.goto("/stalls/test-shop");
     await page.getByRole("button",{name:"Add Mint tea"}).click();
     await page.goto("/checkout");
     const choices=page.getByRole("radio");
     await expect(choices).toHaveCount(1);
+    expect(availabilityRequests).toBeGreaterThan(0);
     await choices.first().check();
     availableSlots=[];
-    await page.getByRole("button",{name:"Refresh availability"}).click();
+    await page.evaluate(() => window.dispatchEvent(new Event("online")));
     await expect(choices).toHaveCount(0);
     await expect(page.getByText("There is not enough stock for this bag")).toBeVisible();
     availabilityDown=true;

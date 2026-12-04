@@ -1,26 +1,38 @@
 import "server-only";
 import { portalOrigin } from "./auth-redirect";
+import { turnstileConfiguration } from "./deployment-config.mjs";
 
-type Action = "student-recovery" | "student-signup" | "public-review";
+type PublicAction = "student-signup" | "public-review" | "vendor-applicant";
+type Action = PublicAction | "student-recovery" | "student-sign-in";
+let reportedConfigurationError = false;
 
-export async function verifyChallenge(token: unknown, origin: string, action: Action) {
-  const secret = process.env.TURNSTILE_SECRET_KEY?.trim();
-  if (!secret || typeof token !== "string" || !token || token.length > 2048) return false;
+export async function verifyChallenge(token: unknown, allowedOrigin: string | string[], action: Action) {
+  const { secretKey } = turnstileConfiguration();
+  if (!secretKey || typeof token !== "string" || !token || token.length > 2048) return false;
   try {
     const response = await fetch("https://challenges.cloudflare.com/turnstile/v0/siteverify", {
-      method: "POST", body: new URLSearchParams({ secret, response: token }),
+      method: "POST", body: new URLSearchParams({ secret: secretKey, response: token }),
       signal: AbortSignal.timeout(8000), cache: "no-store", redirect: "error",
     });
     if (!response.ok) return false;
     const result = await response.json();
-    return result.success === true && result.action === action && result.hostname === new URL(origin).hostname;
+    const origins = Array.isArray(allowedOrigin) ? allowedOrigin : [allowedOrigin];
+    return result.success === true && result.action === action && origins.some(origin => result.hostname === new URL(origin).hostname);
   } catch { return false; }
 }
 
-export async function publicFormVerified(token: unknown, action: "student-signup" | "public-review") {
-  if (!process.env.TURNSTILE_SITE_KEY && !process.env.TURNSTILE_SECRET_KEY &&
-    process.env.CAMPUSBITE_MODE !== "live" && !(process.env.VERCEL === "1" && process.env.VERCEL_ENV === "production")) return true;
-  const origin = portalOrigin("student");
-  if (!origin || !process.env.TURNSTILE_SITE_KEY?.trim() || !process.env.TURNSTILE_SECRET_KEY?.trim()) return null;
-  return verifyChallenge(token, origin, action);
+export async function publicFormVerified(token: unknown, action: PublicAction) {
+  const { siteKey, secretKey, verificationEnabled } = turnstileConfiguration();
+  if (!verificationEnabled) return true;
+  const student = portalOrigin("student");
+  const staff = action === "vendor-applicant" ? portalOrigin("staff") : null;
+  const origins = [student, staff].filter(origin => origin !== null);
+  if (!origins.length || !siteKey || !secretKey) {
+    if (!reportedConfigurationError) {
+      console.error("CampusBite public forms require TURNSTILE_SITE_KEY, TURNSTILE_SECRET_KEY, and valid portal origins. Run npm run preflight.");
+      reportedConfigurationError = true;
+    }
+    return null;
+  }
+  return verifyChallenge(token, origins, action);
 }

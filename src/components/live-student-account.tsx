@@ -21,6 +21,7 @@ export function LiveStudentAccount({ section, email, profile, returnTo, googleEr
     : confirmationError ? "This email confirmation link could not be used. Use the verification code in the original browser or request a new email." : "");
   const [pending, setPending] = useState(false);
   const [challengeVersion, setChallengeVersion] = useState(0);
+  const [signInChallenge, setSignInChallenge] = useState(false);
   async function run(operation: Operation, form = new FormData()) {
     setPending(true);
     setMessage("");
@@ -28,13 +29,14 @@ export function LiveStudentAccount({ section, email, profile, returnTo, googleEr
     try {
       const result = await studentAuth(operation, form);
       if (result.error) setMessage(result.error);
+      if (result.challenge) setSignInChallenge(true);
       if (result.next) {
         setStep(result.next);
         setMessage("Check your email for a verification code.");
       }
     } finally {
       setPending(false);
-      if (operation === "sign-up") setChallengeVersion(version => version + 1);
+      if (operation === "sign-up" || (operation === "sign-in" && signInChallenge)) setChallengeVersion(version => version + 1);
     }
   }
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -81,6 +83,7 @@ export function LiveStudentAccount({ section, email, profile, returnTo, googleEr
         {step === "sign-up" && <label className="field">Confirm password<input name="confirmation" autoComplete="new-password" type="password" minLength={8} maxLength={72} required /></label>}
         {step === "sign-up" && <p className="fineprint">Read the <Link href="/privacy-policy">Privacy Policy</Link> and <Link href="/terms-of-service">Terms of Service</Link> before creating your account.</p>}
         {step === "sign-up" && siteKey && <Challenge key={challengeVersion} siteKey={siteKey} action="student-signup" />}
+        {step === "sign-in" && signInChallenge && siteKey && <Challenge key={challengeVersion} siteKey={siteKey} action="student-sign-in" />}
         <button className="button" disabled={pending}>{pending ? "Please wait…" : inputCode ? "Verify code" : step === "sign-up" ? "Create account" : "Sign in"}</button>
       </form>
       {message && <Notice>{message}</Notice>}

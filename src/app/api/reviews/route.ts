@@ -3,7 +3,8 @@ import { link, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path";
 import { readLimitedBody } from "@/lib/request-body";
 import { reviewLimits, validateReview, type Review } from "@/lib/reviews";
-import { allowAttempt, allowNetworkAttempt } from "@/lib/staff/access";
+import { requestNetwork } from "@/lib/request-network";
+import { allowAttempt } from "@/lib/staff/access";
 import { staffService } from "@/lib/staff/supabase";
 import { liveCommerce } from "@/lib/student-auth";
 import { publicFormVerified } from "@/lib/turnstile";
@@ -71,9 +72,12 @@ export async function POST(request: Request) {
       return Response.json({ error: "Complete the verification and try posting your review again." }, { status: 403, headers });
     const service = staffService();
     if (service) {
-      const network = await allowNetworkAttempt(service, "public-reviews-network", 6, 600);
-      if (network === null) throw new Error("Review limits unavailable");
-      if (!network) return tooFrequent(600);
+      const network = await requestNetwork();
+      if (network) {
+        const permitted = await allowAttempt(service, "public-reviews-network", network, 6, 600);
+        if (permitted === null) throw new Error("Review limits unavailable");
+        if (!permitted) return tooFrequent(600);
+      }
       const total = await allowAttempt(service, "public-reviews-total", "all", 180, 3600);
       if (total === null) throw new Error("Review limits unavailable");
       if (!total) return tooFrequent(3600);

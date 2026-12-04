@@ -59,7 +59,7 @@ const activeStorefronts = unstable_cache(async (_project: string) => {
   const published = new Set(stalls.map(stall => stall.id));
   return {
     stalls, products: (menu.data as CommerceMenuRow[]).filter(item => published.has(item.stall_slug)).map(catalogProduct),
-    orderingPaused: control.data?.paused === true || (liveCommerce() && control.data?.paused !== false),
+    orderingPaused: control.data?.paused,
   };
 }, ["campusbite-storefronts"], { tags: ["campusbite-storefronts"], revalidate: 30 });
 
@@ -73,10 +73,16 @@ export async function campusCourts() {
 }
 
 export const liveStorefronts = cache(async () => {
+  const project = process.env.SUPABASE_URL?.trim();
+  const live = liveCommerce();
+  if (!live && !project && !process.env.SUPABASE_SECRET_KEY?.trim()) {
+    return { products: [], stalls: [], orderingPaused: false, catalogUnavailable: false };
+  }
   try {
-    return { ...await activeStorefronts(process.env.SUPABASE_URL ?? ""), catalogUnavailable: false };
+    const storefronts = await activeStorefronts(project ?? "");
+    return { ...storefronts, orderingPaused: storefronts.orderingPaused ?? live, catalogUnavailable: false };
   } catch {
-    return { products: [], stalls: [], orderingPaused: liveCommerce(), catalogUnavailable: true };
+    return { products: [], stalls: [], orderingPaused: live, catalogUnavailable: true };
   }
 });
 

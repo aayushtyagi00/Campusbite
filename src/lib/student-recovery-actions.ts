@@ -5,6 +5,8 @@ import { verifyChallenge } from "./turnstile";
 import { requestNetwork } from "./request-network";
 import { createClient } from "@supabase/supabase-js";
 import { commerceDb, orderUuid } from "./commerce";
+import { turnstileConfiguration } from "./deployment-config.mjs";
+import { recoveryDeliveryCompatible } from "./recovery-delivery-compatibility.mjs";
 import { studentSettings } from "./student-auth";
 import { clearRecoveryGrant, openRecoveryValue, recoveryGrant, recoveryHash, saveRecoveryGrant, sealRecoveryValue } from "./student-recovery";
 
@@ -12,8 +14,9 @@ type Result = { error?: string; attempt?: string; wait?: number; challenge?: boo
 const unavailable = "Recovery is temporarily unavailable. Please try again.";
 const expired = "This recovery attempt has expired or has already been used. Request a new email.";
 const emailKey = (email: string) => recoveryHash("email", email.trim().toLowerCase());
-const isolatedAuth = (url: string, key: string) => createClient(url, key, {
+const isolatedAuth = (url: string, key: string, signal?: AbortSignal) => createClient(url, key, {
   auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  global: signal ? { fetch: (input, init) => fetch(input, { ...init, signal }) } : undefined,
 });
 
 export async function requestRecovery(address: string, challengeToken = ""): Promise<Result> {
@@ -21,28 +24,30 @@ export async function requestRecovery(address: string, challengeToken = ""): Pro
     return { error: "Enter a valid email address." };
   const settings = studentSettings();
   if (!settings?.origin) return { error: unavailable };
+  const { siteKey, secretKey, verificationEnabled } = turnstileConfiguration();
+  if (verificationEnabled && (!siteKey || !secretKey)) return { error: unavailable };
   try {
+    const db = commerceDb();
+    if (!await recoveryDeliveryCompatible(db)) return { error: unavailable };
     const email = address.trim().toLowerCase();
     const network = await requestNetwork();
     const passed = typeof challengeToken === "string" && !!challengeToken && await verifyChallenge(challengeToken, settings.origin, "student-recovery");
-    const db = commerceDb();
     const { data, error } = await db.rpc("student_prepare_recovery", {
       email_hash: emailKey(email), ip_hash: network ? recoveryHash("ip", network) : recoveryHash("network-unavailable", "shared"),
       challenge_passed: passed,
     });
     if (error || !data) return { error: unavailable };
-    if (data.challenge) return { challenge: true, error: process.env.TURNSTILE_SITE_KEY && process.env.TURNSTILE_SECRET_KEY
+    if (data.challenge) return { challenge: true, error: siteKey && secretKey
       ? "Complete the verification below to request an email." : "Recovery verification is temporarily unavailable on this network. Try again later." };
     if (!data.attempt) return { wait: data.wait, error: "Please wait before requesting another recovery email." };
-    const sent = await isolatedAuth(settings.url, settings.key).auth.resetPasswordForEmail(email, {
+    const sent = await isolatedAuth(settings.url, settings.key, AbortSignal.timeout(10000)).auth.resetPasswordForEmail(email, {
       redirectTo: settings.origin + "/recovery/" + data.attempt,
-    });
-    if (sent.error && (sent.error.status === 429 || !sent.error.status || sent.error.status >= 500))
-      return { error: "Email delivery is temporarily unavailable. Try again after the countdown.", wait: data.wait };
-    if (!sent.error) {
-      const activated = await db.rpc("student_activate_recovery", { attempt: data.attempt });
-      if (activated.error || !activated.data) return { error: unavailable, wait: data.wait };
-    }
+    }).catch(() => null);
+    const delivered = sent !== null && !sent.error;
+    const finished = await db.rpc("student_finish_recovery_delivery", { attempt: data.attempt, delivered });
+    if (finished.error || !finished.data) return { error: unavailable, wait: data.retry_wait };
+    if (!sent || (sent.error && (sent.error.status === 429 || !sent.error.status || sent.error.status >= 500)))
+      return { error: "Email delivery is temporarily unavailable. Try again after the countdown.", wait: data.retry_wait };
     return { attempt: data.attempt, wait: data.wait };
   } catch { return { error: unavailable }; }
 }

@@ -1,12 +1,15 @@
 import { createServer } from "node:http";
 import { createHmac } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 
 test.use({ baseURL: "http://127.0.0.1:3109" });
 
 test("public requests have browser protections and bounded bodies", async ({ request }) => {
   const page = await request.get("/auth/student/callback", { maxRedirects: 0 });
+  expect(page.status()).toBe(303);
   expect(page.headers()["x-content-type-options"]).toBe("nosniff");
+  expect(page.headers()["content-security-policy"]).toContain("default-src 'none'");
   const home = await request.get("http://127.0.0.1:3108/");
   const policy = home.headers()["content-security-policy"];
   expect(policy).toContain("frame-ancestors 'none'");
@@ -16,10 +19,22 @@ test("public requests have browser protections and bounded bodies", async ({ req
   expect(nonce).toBeTruthy();
   expect(await home.text()).toContain(`nonce="${nonce}"`);
   expect((await request.get("http://127.0.0.1:3108/")).headers()["content-security-policy"]).not.toBe(policy);
+  const offline = await request.get("/offline.html", { headers: { "x-forwarded-proto": "https" } });
+  expect(offline.status()).toBe(200);
+  expect(offline.headers()["content-security-policy"]).toContain("style-src 'sha256-");
+  expect(offline.headers()["content-security-policy"]).not.toContain("'unsafe-inline'");
+  expect(offline.headers()["strict-transport-security"]).toBeUndefined();
+  expect(home.headers()["strict-transport-security"]).toBeUndefined();
+  const dotted = await request.get("http://127.0.0.1:3108/stalls/unknown.stall");
+  expect(dotted.status()).toBe(404);
+  expect(dotted.headers()["content-security-policy"]).toContain("'nonce-");
   expect((await request.fetch("/", { method: "TRACE" })).status()).toBe(405);
   for (const path of ["/api/reviews", "/api/pickup-availability"]) {
     const response = await request.post(path, { data: { comment: "a".repeat(8192) } });
     expect(response.status()).toBe(413);
+    expect(response.headersArray().filter(header => header.name.toLowerCase() === "content-security-policy")).toEqual([
+      expect.objectContaining({ value: expect.stringContaining("default-src 'none'") }),
+    ]);
   }
 });
 
@@ -55,17 +70,19 @@ test("reviews verify the challenge before charging the client and site quotas", 
     expect((await request.post("/api/reviews", { headers, data })).status()).toBe(201);
     expect((await request.post("/api/reviews", { headers: { "x-real-ip": "192.0.2.2" }, data })).status()).toBe(201);
     expect((await request.post("/api/reviews", { data })).status()).toBe(201);
-    expect(calls.map(c=>c.p_bucket)).toEqual(["public-reviews-network","public-reviews-total","public-reviews-network","public-reviews-total","public-reviews-network","public-reviews-total"]);
+    expect(calls.map(c=>c.p_bucket)).toEqual(["public-reviews-network","public-reviews-total","public-reviews-network","public-reviews-total","public-reviews-total"]);
     expect(calls[0].p_key_hash).not.toBe(calls[2].p_key_hash);
-    expect(calls[4].p_key_hash).not.toBe(calls[0].p_key_hash);
+    expect(calls[4].p_key_hash).toBe(calls[1].p_key_hash);
     granted = false;
     expect((await request.post("/api/reviews", { headers, data })).status()).toBe(429);
+    expect((await request.post("/api/reviews", { data })).status()).toBe(429);
     expect(writes).toBe(3);
   } finally { await new Promise<void>(resolve => fixture.close(() => resolve())); }
 });
 
 test("signup passes form verification before requesting an email", async ({page}) => {
   let signups = 0;
+  let signupRedirect: string | null = null;
   const quotas: string[] = [];
   const fixture = createServer(async (req,res) => {
     res.setHeader("content-type","application/json");
@@ -78,6 +95,7 @@ test("signup passes form verification before requesting an email", async ({page}
     }
     if (path === "/auth/v1/signup") {
       signups++;
+      signupRedirect = new URL(req.url!, "http://localhost").searchParams.get("redirect_to");
       return res.end(JSON.stringify({ id:"00000000-0000-4000-8000-000000000508", email:"new@example.test" }));
     }
     return res.end("[]");
@@ -111,8 +129,98 @@ test("signup passes form verification before requesting an email", async ({page}
     await page.getByRole("button",{name:"Create account"}).click();
     await expect(page.getByRole("heading",{name:"Confirm your email"})).toBeVisible();
     expect(signups).toBe(1);
+    expect(signupRedirect).toBe("http://127.0.0.1:3109");
     expect(quotas).toEqual(["student-sign-up-network","student-sign-up"]);
   } finally { await new Promise<void>(resolve=>fixture.close(()=>resolve())); }
+});
+
+test("password sign-in isolates account limits and offers verification during unattributed traffic spikes", async ({ page }) => {
+  const exhaustedEmail = "first@example.test";
+  const accountHash = createHmac("sha256", "test-server-key").update(exhaustedEmail).digest("hex");
+  const user = { id: "00000000-0000-4000-8000-000000000091", email: "second@example.test", email_confirmed_at: "2026-12-01T00:00:00Z" };
+  const quotas: string[] = [];
+  let aggregate: "open" | "limited" | "unavailable" = "open";
+  let additionalCapacity = true;
+  let providerAttempts = 0;
+  const provider = createServer(async (request, response) => {
+    const path = new URL(request.url!, "http://localhost").pathname;
+    response.setHeader("Content-Type", "application/json");
+    if (path === "/rest/v1/rpc/campusbite_consume_attempt") {
+      let raw = "";
+      for await (const chunk of request) raw += chunk;
+      const quota = JSON.parse(raw);
+      quotas.push(quota.p_bucket);
+      if (quota.p_bucket === "student-sign-in-network" && aggregate === "unavailable") return response.writeHead(500).end("{}");
+      const allowed = quota.p_bucket === "student-sign-in" ? quota.p_key_hash !== accountHash
+        : quota.p_bucket === "student-sign-in-network" ? aggregate === "open" : additionalCapacity;
+      return response.end(JSON.stringify(allowed));
+    }
+    if (path === "/auth/v1/token") {
+      providerAttempts++;
+      return response.end(JSON.stringify({ access_token: "fixture-signed-in-access", refresh_token: "fixture-signed-in-refresh",
+        token_type: "bearer", expires_in: 3600, user }));
+    }
+    if (path === "/auth/v1/user") return response.end(JSON.stringify(user));
+    return response.writeHead(404).end("{}");
+  });
+  await new Promise<void>((resolve, reject) => provider.once("error", reject).listen(3110, "127.0.0.1", resolve));
+  try {
+    await page.route("https://challenges.cloudflare.com/turnstile/**", route => route.fulfill({
+      contentType: "application/javascript", body: `window.turnstile = {
+        render(container) {
+          const input = document.createElement("input");
+          input.name = "cf-turnstile-response";
+          input.setAttribute("aria-label", "Fixture verification");
+          container.append(input);
+          return "fixture";
+        }, remove() {}
+      };`,
+    }));
+    const signIn = page.getByRole("button", { name: "Sign in", exact: true });
+    const credentials = async (email: string) => {
+      await page.goto("/sign-in");
+      await page.getByLabel("Email", { exact: true }).fill(email);
+      await page.getByLabel("Password", { exact: true }).fill("fixture-password");
+    };
+    await credentials(exhaustedEmail);
+    await signIn.click();
+    await expect(page.getByText("Please wait before trying again.")).toBeVisible();
+    expect(quotas).toEqual(["student-sign-in"]);
+    await credentials(user.email);
+    await signIn.click();
+    await expect(page).toHaveURL(/\/account$/);
+    expect(providerAttempts).toBe(1);
+
+    aggregate = "unavailable";
+    await credentials(user.email);
+    await signIn.click();
+    await expect(page.getByText("Please wait before trying again.")).toBeVisible();
+    await expect(page.getByLabel("Fixture verification")).toHaveCount(0);
+    expect(providerAttempts).toBe(1);
+
+    aggregate = "limited";
+    await signIn.click();
+    await expect(page.getByText("Complete the verification to sign in.")).toBeVisible();
+    const challenge = page.getByLabel("Fixture verification");
+    await challenge.fill("signup-fixture");
+    await signIn.click();
+    await expect(challenge).toHaveValue("");
+    expect(quotas).not.toContain("student-sign-in-challenged");
+    expect(providerAttempts).toBe(1);
+
+    additionalCapacity = false;
+    await challenge.fill("student-sign-in-fixture");
+    await signIn.click();
+    await expect(page.getByText("Please wait before trying again.")).toBeVisible();
+    expect(quotas.at(-1)).toBe("student-sign-in-challenged");
+    expect(providerAttempts).toBe(1);
+
+    additionalCapacity = true;
+    await challenge.fill("student-sign-in-fixture");
+    await signIn.click();
+    await expect(page).toHaveURL(/\/account$/);
+    expect(providerAttempts).toBe(2);
+  } finally { await new Promise<void>(resolve => provider.close(() => resolve())); }
 });
 
 test("a signed capture webhook verifies the provider payment before recording its event", async ({ request }) => {
@@ -283,6 +391,16 @@ test("an incomplete student callback returns to sign-in on the same host", async
 
 test("email confirmation works in a fresh browser without a PKCE cookie", async ({ request }) => {
   const token = "f".repeat(64);
+  const template = await readFile("supabase/templates/confirm-signup.html", "utf8");
+  const rendered = template.replaceAll("{{ .SiteURL }}", "https://staff.example.test")
+    .replaceAll("{{ .RedirectTo }}", "http://127.0.0.1:3109")
+    .replaceAll("{{ .TokenHash }}", token);
+  const href = /href="([^"]+)"/.exec(rendered)?.[1];
+  expect(href).toBeTruthy();
+  const confirmationLink = new URL(href!.replaceAll("&amp;", "&"));
+  expect(confirmationLink.origin).toBe("http://127.0.0.1:3109");
+  expect(confirmationLink.searchParams.get("token_hash")).toBe(token);
+  confirmationLink.searchParams.set("next", "https://untrusted.example.test");
   const provider = createServer(async (req, res) => {
     let raw = "";
     for await (const chunk of req) raw += chunk;
@@ -296,24 +414,30 @@ test("email confirmation works in a fresh browser without a PKCE cookie", async 
   });
   await new Promise<void>((resolve, reject) => provider.once("error", reject).listen(3110, "127.0.0.1", resolve));
   try {
-    const response = await request.get("/auth/student/callback?flow=confirm&token_hash=" + token, { maxRedirects: 0 });
+    const response = await request.get(confirmationLink.href, { maxRedirects: 0 });
     expect(response.status()).toBe(303);
     expect(response.headers().location).toBe("/account");
     expect(response.headers()["set-cookie"]).toContain("campusbite-student-auth");
   } finally { await new Promise<void>(resolve => provider.close(() => resolve())); }
 });
 
-test("unidentified availability requests spend the shared quota before reading any stall", async ({ request }) => {
+test("pickup availability applies independent network and student quotas before reading any stall", async ({ context, page, request }) => {
   const quotas: { p_bucket: string; p_key_hash: string; p_limit: number }[] = [];
+  const consumed = new Set<string>();
+  const user = { id: "00000000-0000-4000-8000-000000000068", email: "student@example.test", email_confirmed_at: "2026-11-19T00:00:00Z" };
   let catalogCalls = 0;
   const fixture = createServer(async (req, res) => {
     let raw = "";
     for await (const chunk of req) raw += chunk;
     res.setHeader("Content-Type", "application/json");
     if (req.url === "/rest/v1/rpc/campusbite_consume_attempt") {
-      quotas.push(JSON.parse(raw));
-      return res.end(quotas.length === 1 ? "true" : "false");
+      const quota = JSON.parse(raw);
+      quotas.push(quota);
+      const available = !consumed.has(quota.p_key_hash);
+      consumed.add(quota.p_key_hash);
+      return res.end(JSON.stringify(available));
     }
+    if (req.url === "/auth/v1/user") return res.end(JSON.stringify(user));
     if (req.url === "/rest/v1/rpc/commerce_pickup_availability") {
       catalogCalls++;
       return res.end('{"slots":[],"message":"Shop unavailable"}');
@@ -325,10 +449,21 @@ test("unidentified availability requests spend the shared quota before reading a
     const items = [{ id: "fixture-item", qty: 1, price: 100 }];
     expect((await request.post("/api/pickup-availability", { data: { stall: "unknown-one", items } })).status()).toBe(200);
     expect((await request.post("/api/pickup-availability", { data: { stall: "unknown-two", items } })).status()).toBe(429);
-    expect(catalogCalls).toBe(1);
-    expect(quotas).toHaveLength(2);
-    expect(quotas[0]).toMatchObject({ p_bucket: "pickup-availability", p_limit: 120 });
+    const data = { stall: "unknown-three", items };
+    expect((await request.post("/api/pickup-availability", { headers: { "x-real-ip": "192.0.2.18" }, data })).status()).toBe(200);
+    const session = { access_token: "fixture-access", refresh_token: "fixture-refresh", expires_at: Math.floor(Date.now() / 1000) + 3600, user };
+    await context.addCookies([{ name: "campusbite-student-auth", url: "http://127.0.0.1:3109",
+      value: "base64-" + Buffer.from(JSON.stringify(session)).toString("base64url") }]);
+    expect((await page.request.post("/api/pickup-availability", { data })).status()).toBe(200);
+    const denied = await page.request.post("/api/pickup-availability", { data });
+    expect(denied.status()).toBe(429);
+    expect(denied.headers()["retry-after"]).toBe("60");
+    expect(catalogCalls).toBe(3);
+    expect(quotas.map(quota => quota.p_bucket)).toEqual(Array(5).fill("pickup-availability"));
+    expect(quotas.map(quota => quota.p_limit)).toEqual([1800, 1800, 1800, 60, 60]);
     expect(quotas[0].p_key_hash).toBe(quotas[1].p_key_hash);
+    expect(quotas[3].p_key_hash).toBe(quotas[4].p_key_hash);
+    expect(consumed.size).toBe(3);
   } finally { await new Promise<void>(resolve => fixture.close(() => resolve())); }
 });
 
@@ -378,7 +513,7 @@ test("the vendor landing page and pickup quote preserve a rotated student cookie
   } finally { await new Promise<void>(resolve => fixture.close(() => resolve())); }
 });
 
-test("an applicant saves and reopens a draft, attaches a PDF, and submits the same application", async ({page, context}) => {
+test("an applicant saves and reopens a draft, attaches a PDF, and submits the same application", async ({page, context, request}) => {
   const user = { id: "00000000-0000-4000-8000-000000000071", email: "owner@example.test", email_confirmed_at: "2026-11-19T00:00:00Z" };
   let application: Record<string, unknown> | undefined;
   const uploaded = new Set<string>();
@@ -392,6 +527,10 @@ test("an applicant saves and reopens a draft, attaches a PDF, and submits the sa
     if (url.pathname.startsWith("/storage/v1/object/vendor-onboarding/") && req.method === "POST") {
       uploaded.add(url.pathname);
       return res.end(JSON.stringify({ Key: url.pathname }));
+    }
+    if (url.pathname.startsWith("/storage/v1/object/vendor-onboarding/") && req.method === "GET") {
+      if (!uploaded.has(url.pathname)) return res.writeHead(404).end();
+      return res.writeHead(200, { "Content-Type": "application/pdf" }).end("%PDF-1.4\n");
     }
     if (url.pathname === "/rest/v1/vendor_applications") {
       if (req.method === "POST") {
@@ -421,8 +560,19 @@ test("an applicant saves and reopens a draft, attaches a PDF, and submits the sa
     await expect(page.getByLabel("Shop name",{exact:true})).toHaveValue("Fourth Kitchen");
     await page.getByLabel("Registration or supporting PDF").setInputFiles({ name:"registration.pdf",mimeType:"application/pdf",buffer:Buffer.from("%PDF-1.4\n") });
     await page.getByRole("button",{name:"Upload document"}).click();
-    await expect(page.getByRole("link",{name:"registration.pdf"})).toBeVisible();
+    const pdf = page.getByRole("link",{name:"registration.pdf"});
+    await expect(pdf).toBeVisible();
     expect(uploaded.size).toBe(1);
+    const pdfPath = (await pdf.getAttribute("href"))!;
+    expect((await request.get(pdfPath)).status()).toBe(404);
+    const download = await page.request.get(pdfPath);
+    expect(download.status()).toBe(200);
+    expect(download.headers()["content-disposition"]).toContain("attachment");
+    expect(download.headers()["content-type"]).toBe("application/pdf");
+    expect(download.headers()["content-security-policy"]).toContain("frame-ancestors 'none'");
+    expect(download.headers()["content-security-policy"]).toContain("object-src 'none'");
+    expect(download.headers()["content-security-policy"]).toContain("sandbox");
+    expect((await download.body()).toString()).toBe("%PDF-1.4\n");
     await page.getByLabel("Owner or contact name").fill("Shop owner");
     await page.getByLabel("Phone number").fill("9876543210");
     await page.getByRole("combobox",{name:"Food court",exact:true}).selectOption("block-41");
@@ -448,6 +598,7 @@ test("a manual shop requires a verified application before it can publish and op
   let listing: Record<string,unknown> | undefined;
   let application: { id: string; shop_id: string; applicant_id: string; verified_at: string; status: string } | undefined;
   let orderingPaused = false;
+  let catalogDown = false;
   const fixture = createServer(async (req,res) => {
     const url = new URL(req.url!,"http://localhost");
     res.setHeader("Content-Type","application/json");
@@ -471,6 +622,7 @@ test("a manual shop requires a verified application before it can publish and op
     if (url.pathname === "/rest/v1/vendor_shops") rows=[shop];
     if (url.pathname === "/rest/v1/vendor_applications" && application) rows=[application];
     if (url.pathname === "/rest/v1/ordering_control") rows=[{ paused: orderingPaused }];
+    if (url.pathname === "/rest/v1/commerce_menu" && catalogDown) return res.writeHead(503).end("{}");
     if (url.pathname === "/rest/v1/commerce_stalls" && listing && url.searchParams.get("shop_id")!=="is.null") {
       const embedded = url.searchParams.get("select")?.includes("vendor_applications!inner(");
       const filter = "vendor_shops.vendor_applications.";
@@ -507,13 +659,35 @@ test("a manual shop requires a verified application before it can publish and op
     expect(listing?.enabled).toBe(false);
     expect((await page.request.get("/stalls/unknown-kitchen")).status()).toBe(404);
     expect((await page.request.get("/products/unknown-item")).status()).toBe(404);
+    await page.goto("/");
+    await expect(page.getByRole("heading", { name: "No vendors listed at this food court yet" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Campus Dosa" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Show Near Block 41 vendors" }).click();
+    await expect(page.getByRole("heading", { name: "Campus Dosa" })).toBeVisible();
     await page.goto("/order-online");
     await expect(page.getByText("Campus ordering is paused.", { exact: false })).toHaveCount(0);
     await page.goto("/admin/orders");
+    catalogDown = true;
     await page.getByRole("button", { name: "Pause new campus orders" }).click();
     await expect(page.getByRole("button", { name: "Resume campus checkout" })).toBeVisible();
-    await page.goto("/order-online");
-    await expect(page.getByText("Campus ordering is paused.", { exact: false })).toBeVisible();
+    for (const path of ["/", "/order-online"]) {
+      await page.goto(path);
+      await expect(page.getByText("Campus menus are temporarily unavailable.", { exact: false })).toBeVisible();
+      await expect(page.getByText("Campus ordering is paused.", { exact: false })).toHaveCount(0);
+    }
+    await page.goto("/stalls/campus-dosa");
+    await expect(page.getByRole("heading", { name: "Something went wrong" })).toBeVisible();
+    catalogDown = false;
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(page.getByRole("heading", { name: "Campus Dosa" })).toBeVisible();
+    for (const path of ["/", "/order-online"]) {
+      await page.goto(path);
+      await expect(page.getByText("Campus ordering is paused.", { exact: false })).toBeVisible();
+      await expect(page.getByText("Campus menus are temporarily unavailable.", { exact: false })).toHaveCount(0);
+    }
+    await page.goto("/admin/orders");
+    await page.getByRole("button", { name: "Resume campus checkout" }).click();
+    await expect(page.getByRole("button", { name: "Pause new campus orders" })).toBeVisible();
   } finally {
     await new Promise<void>(resolve=>fixture.close(()=>resolve()));
   }

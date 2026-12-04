@@ -1,5 +1,13 @@
 import { expect, test } from "@playwright/test";
 
+test("unknown storefronts return HTTP 404 in preview", async ({ request }) => {
+  for (const path of ["/stalls/unknown-stall", "/products/unknown-product"]) {
+    const response = await request.get(path);
+    expect(response.status()).toBe(404);
+    expect(await response.text()).toContain("This page is unavailable");
+  }
+});
+
 test("the public vendor page offers applications while staff routes require sign-in", async ({ page }) => {
   await page.goto("/vendor");
   await expect(page.getByRole("heading", { name: "Apply as a Vendor" })).toBeVisible();
@@ -94,6 +102,7 @@ test("the student shell serves an offline fallback without caching orders", asyn
   await context.setOffline(true);
   await page.goto("/orders");
   await expect(page.getByRole("heading", { name: "You’re offline" })).toBeVisible();
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(248, 247, 240)");
 });
 
 test("a partially damaged legacy cart keeps usable items and asks the student to confirm their prices", async ({ page }) => {
@@ -208,9 +217,9 @@ test("guests see verified vendors and cannot open seeded or unverified listings"
     await expect(page.getByText(/The Rolling Kitchen|Chai & Co|Punjab Plate|Unclaimed Kitchen/)).toHaveCount(0);
   }
   for (const slug of ["rolling-kitchen", "chai-co", "punjab-plate", "unclaimed"]) {
-    await page.goto("/stalls/" + slug);
-    await expect(page.getByRole("heading", { name: "Stall unavailable" })).toBeVisible();
+    expect((await page.goto("/stalls/" + slug))?.status()).toBe(404);
+    await expect(page.getByRole("heading", { name: "This page is unavailable" })).toBeVisible();
   }
-  await page.goto("/products/paneer");
-  await expect(page.getByRole("heading", { name: "Item unavailable" })).toBeVisible();
+  expect((await page.goto("/products/paneer"))?.status()).toBe(404);
+  await expect(page.getByRole("heading", { name: "This page is unavailable" })).toBeVisible();
 });

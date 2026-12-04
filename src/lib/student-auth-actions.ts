@@ -6,9 +6,10 @@ import { allowAttempt, allowNetworkAttempt } from "./staff/access";
 import { staffService } from "./staff/supabase";
 import { commerceDb } from "./commerce";
 import { redirect } from "next/navigation";
-import { clearStudentCookies, studentClient, studentReturnCookie, studentSettings } from "./student-auth";
+import { clearStudentCookies, reportPublicSignupError, studentClient, studentReturnCookie, studentSettings } from "./student-auth";
 import { clearRecoveryGrant } from "./student-recovery";
-import { publicFormVerified } from "./turnstile";
+import { turnstileConfiguration } from "./deployment-config.mjs";
+import { publicFormVerified, verifyChallenge } from "./turnstile";
 
 export async function saveStudentProfile(form: FormData) {
   const client = await studentClient(true);
@@ -75,11 +76,27 @@ export async function studentAuth(operation: "sign-in" | "sign-up" | "confirm" |
     if (!verified)
       return { error: "Complete the verification and try creating your account again." };
   }
-  const service=staffService();
-  const limit=operation==="sign-up" ? 5 : 15;
-  if (!service || !await allowNetworkAttempt(service,"student-"+operation+"-network",120,900) ||
-      !await allowAttempt(service,"student-"+operation,email,limit,900))
-    return {error:"Please wait before trying again."};
+  const service = staffService();
+  const tryLater = { error: "Please wait before trying again." };
+  if (!service) return tryLater;
+  const seconds = 900;
+  const limit = operation === "sign-up" ? 5 : 15;
+  let challengeRequired = false;
+  const allowChallengedSignIn = async () => {
+    const { siteKey, secretKey } = turnstileConfiguration();
+    if (!settings.origin || !siteKey || !secretKey) return false;
+    const passed = await verifyChallenge(form.get("cf-turnstile-response"), settings.origin, "student-sign-in");
+    if (!passed) {
+      challengeRequired = true;
+      return false;
+    }
+    return await allowAttempt(service, "student-sign-in-challenged", "all", 600, seconds) === true;
+  };
+  if (!await allowNetworkAttempt(service, `student-${operation}-network`, 120, seconds,
+    () => allowAttempt(service, `student-${operation}`, email, limit, seconds),
+    operation === "sign-in" ? allowChallengedSignIn : undefined)) {
+    return challengeRequired ? { error: "Complete the verification to sign in.", challenge: true } : tryLater;
+  }
   if (operation === "confirm") {
     const { error } = await client.auth.verifyOtp({ email, token, type: "email" });
     if (error) return { error: "That code is invalid or expired." };
@@ -87,9 +104,12 @@ export async function studentAuth(operation: "sign-in" | "sign-up" | "confirm" |
   }
   if (operation === "sign-up") {
     const { data, error } = await client.auth.signUp({ email, password, options: {
-      emailRedirectTo: settings.origin + "/auth/student/callback?flow=confirm", data: { campusbite_name: name },
+      emailRedirectTo: settings.origin ?? undefined, data: { campusbite_name: name },
     } });
-    if (error) return { error: "Could not create an account. Check your details or try again later." };
+    if (error) {
+      reportPublicSignupError(error);
+      return { error: "Could not create an account. Check your details or try again later." };
+    }
     if (data.session) redirect(destination);
     return { next: "confirm" as const };
   }

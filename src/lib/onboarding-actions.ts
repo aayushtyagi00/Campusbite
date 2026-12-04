@@ -8,7 +8,8 @@ import { orderUuid } from "./commerce";
 import { adminSession, allowAttempt, allowNetworkAttempt } from "./staff/access";
 import { staffService } from "./staff/supabase";
 import { hasVerifiedApplication } from "./staff/database";
-import { studentClient } from "./student-auth";
+import { reportPublicSignupError, studentClient } from "./student-auth";
+import { publicFormVerified } from "./turnstile";
 import { applicantSession } from "./vendor-applicant";
 
 type Feedback = { message: string; error?: boolean };
@@ -18,23 +19,33 @@ const editable = ["draft", "changes_requested"] as const;
 
 export async function applicantCode(verify: boolean, form: FormData) {
   const email = field(form, "email").toLowerCase();
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail("Enter a valid contact email.");
+  if (!verify) {
+    const verified = await publicFormVerified(form.get("cf-turnstile-response"), "vendor-applicant");
+    if (verified === null) return fail("Application verification is temporarily unavailable.");
+    if (!verified) return fail("Complete the verification and try requesting a code again.");
+  }
   const auth = await studentClient(true);
   const db = staffService();
-  if (!auth || !db || email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return fail("Enter a valid contact email.");
+  if (!auth || !db) return fail("Vendor registration is temporarily unavailable.");
   if (verify) {
     if (!/^\d{6,10}$/.test(field(form, "code"))) return fail("Enter the numeric code from your email.");
-    if (!await allowNetworkAttempt(db, "applicant-verify-network", 90, 900)) return fail("Please wait before trying another code.");
-    if (!await allowAttempt(db, "applicant-verify", email, 8, 900)) return fail("Please wait before trying another code.");
+    if (!await allowNetworkAttempt(db, "applicant-verify-network", 90, 900,
+      () => allowAttempt(db, "applicant-verify", email, 8, 900))) return fail("Please wait before trying another code.");
     const { error } = await auth.auth.verifyOtp({ email, token: field(form, "code"), type: "email" });
     if (error) return fail("That email code is invalid or expired.");
     const name = field(form, "shop_name").slice(0, 100);
     redirect("/vendor/onboarding" + (name ? "?name=" + encodeURIComponent(name) : ""));
   }
-  if (!await allowNetworkAttempt(db, "applicant-email-network", 60, 900) ||
-      !await allowAttempt(db, "applicant-email", email, 1, 60) || !await allowAttempt(db, "applicant-hour", email, 5, 3600))
+  if (!await allowNetworkAttempt(db, "applicant-email-network", 60, 900, async () =>
+    await allowAttempt(db, "applicant-email", email, 1, 60) && await allowAttempt(db, "applicant-hour", email, 5, 3600)))
     return fail("Please wait before requesting another email.");
-  const { error } = await auth.auth.signInWithOtp({ email });
-  return error ? fail("Could not send the verification code.") : { message: "Enter the code sent to your contact email." };
+  const { error } = await auth.auth.signInWithOtp({ email, options: { shouldCreateUser: true } });
+  if (error) {
+    reportPublicSignupError(error);
+    return fail("Could not send the verification code.");
+  }
+  return { message: "Enter the code sent to your contact email." };
 }
 
 export async function saveApplication(id: string, revision: number, submit: boolean, form: FormData): Promise<Feedback> {

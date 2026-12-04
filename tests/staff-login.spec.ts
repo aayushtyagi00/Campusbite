@@ -15,13 +15,21 @@ function fixtureToken(user: string, session: string, aal: string) {
 
 test("admin sign-in verifies the Google mailbox and requires the authenticator before loading admin data", async ({ page, context }) => {
   await page.setViewportSize({ width: 1280, height: 800 });
-  const userId = randomUUID(), sessionId = randomUUID(), factorId = randomUUID();
-  const staleFactor = randomUUID();
+  const userId = randomUUID(), sessionId = randomUUID();
+  const staleFactor = randomUUID(), activeFactor = randomUUID();
+  const redundantFactors = Array.from({ length: 8 }, () => randomUUID());
+  let factorId = randomUUID(), starts = 0, verificationRequests = 0;
+  const pendingFactor = (id: string, age: number) =>
+    ({ id, status: "unverified", factor_type: "totp", created_at: new Date(Date.now() - age).toISOString() });
   const user = { id: userId, email: "tyagiaayush3030@gmail.com", email_confirmed_at: new Date().toISOString(),
-    factors: [{ id: staleFactor, status: "unverified", factor_type: "totp", created_at: new Date(Date.now() - 1_800_000).toISOString() }] };
+    factors: [pendingFactor(staleFactor, 1_800_000), pendingFactor(activeFactor, 0),
+      ...redundantFactors.map(id => pendingFactor(id, 120_000))] };
   const first = fixtureToken(userId, sessionId, "aal1"), second = fixtureToken(userId, sessionId, "aal2");
   const session = (access_token: string) => ({ access_token, user, token_type: "bearer", refresh_token: "fixture-refresh", expires_in: 3600 });
   let googleToken = "google-other-fixture", registered = false, verified = false, adminReads = 0;
+  let allowVerification = false;
+  let finishVerification!: () => void;
+  const verificationGate = new Promise<void>(resolve => { finishVerification = resolve; });
   const fixture = createServer(async (req, res) => {
     const path = new URL(req.url!, "http://localhost").pathname;
     let raw = "";
@@ -39,20 +47,33 @@ test("admin sign-in verifies the Google mailbox and requires the authenticator b
     }
     if (path === "/rest/v1/rpc/campusbite_owner_state") return res.end(JSON.stringify(
       registered ? (verified && req.headers.authorization === "Bearer " + second ? "granted" : "challenge") : "denied"));
-    if (path === "/rest/v1/rpc/campusbite_consume_attempt") return res.end("true");
-    if (path === "/auth/v1/factors/" + staleFactor && req.method === "DELETE") {
-      user.factors = user.factors.filter(factor => factor.id !== staleFactor);
-      return res.end(JSON.stringify({ id: staleFactor }));
+    if (path === "/rest/v1/rpc/campusbite_consume_attempt")
+      return res.end(JSON.stringify(body.p_bucket !== "admin-totp-verify" || allowVerification));
+    if (path.startsWith("/auth/v1/factors/") && req.method === "DELETE") {
+      const id = path.split("/").at(-1);
+      const factor = user.factors.find(item => item.id === id);
+      if (factor?.status === "verified") return res.writeHead(403).end("{}");
+      user.factors = user.factors.filter(item => item.id !== id);
+      return res.end(JSON.stringify({ id }));
     }
     if (path === "/auth/v1/factors" && req.method === "POST" && registered) {
-      if (user.factors.some(factor => factor.id === staleFactor)) return res.writeHead(422).end("{}");
-      user.factors = [{ id: factorId, status: "unverified", factor_type: "totp", created_at: new Date().toISOString() }];
+      if (user.factors.length >= 10) return res.writeHead(422).end('{"code":"too_many_enrolled_mfa_factors"}');
+      factorId = randomUUID();
+      starts++;
+      user.factors.push(pendingFactor(factorId, 0));
       return res.end(JSON.stringify({ id: factorId, type: "totp", totp: { secret: "FIXTURESETUPKEY", qr_code: "fixture" } }));
     }
     if (path === "/auth/v1/factors/" + factorId + "/challenge") return res.end('{"id":"fixture-challenge","type":"totp"}');
+    if (path === "/auth/v1/factors/" + factorId + "/verify" && body.code === "000000") {
+      res.setHeader("x-supabase-api-version", "2024-01-01");
+      return res.writeHead(422).end(JSON.stringify({ code: "mfa_verification_failed", msg: "Invalid TOTP code" }));
+    }
+    if (path === "/auth/v1/factors/" + factorId + "/verify" && body.code === "111111") return res.writeHead(429).end("{}");
     if (path === "/auth/v1/factors/" + factorId + "/verify" && body.challenge_id === "fixture-challenge" && body.code === "123456") {
+      verificationRequests++;
+      await verificationGate;
       verified = true;
-      user.factors[0].status = "verified";
+      user.factors.find(factor => factor.id === factorId)!.status = "verified";
       return res.end(JSON.stringify(session(second)));
     }
     if (path === "/rest/v1/vendor_shops" || path === "/rest/v1/vendor_applications") {
@@ -87,11 +108,37 @@ test("admin sign-in verifies the Google mailbox and requires the authenticator b
     expect(adminReads).toBe(0);
     await page.getByRole("button", { name: "Use authenticator app" }).click();
     await expect(page.getByText("FIXTURESETUPKEY")).toBeVisible();
-    await page.getByLabel("Authenticator code").fill("123456");
+    expect(user.factors.map(factor => factor.id)).toEqual([activeFactor, factorId]);
+    // Abandon the first setup and start again without deleting a fresh factor.
+    const abandonedFactor = factorId;
+    await page.reload();
+    await page.getByRole("button", { name: "Use authenticator app" }).click();
+    await expect(page.getByText("FIXTURESETUPKEY")).toBeVisible();
+    expect(user.factors.map(factor => factor.id)).toEqual([activeFactor, abandonedFactor, factorId]);
+    await page.getByLabel("Authenticator code").fill("000000");
     await page.getByRole("button", { name: "Verify code" }).click();
+    await expect(page.getByRole("status")).toContainText("15-minute window");
+    allowVerification = true;
+    await page.getByRole("button", { name: "Verify code" }).click();
+    await expect(page.getByRole("status")).toContainText("Code not accepted");
+    await page.getByLabel("Authenticator code").fill("111111");
+    await page.getByRole("button", { name: "Verify code" }).click();
+    await expect(page.getByRole("status")).toContainText("Wait a few minutes");
+    await expect(page).toHaveURL(/\/admin\/security$/);
+    await page.getByLabel("Authenticator code").fill("123456");
+    await page.getByLabel("Authenticator code").evaluate(input => {
+      const form = (input as HTMLInputElement).form!;
+      form.requestSubmit();
+      form.requestSubmit();
+    });
+    await expect(page.getByRole("button", { name: "Verifying code…" })).toBeDisabled();
+    finishVerification();
     await expect(page.getByRole("heading", { name: "CampusBite Admin" })).toBeVisible();
+    expect(verificationRequests).toBe(1);
     expect(adminReads).toBeGreaterThan(0);
     await navigation.getByRole("link", { name: "Authenticator" }).click();
+    await expect(page.getByText("Your authenticator is verified for this session.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Use authenticator app" })).toHaveCount(0);
     await expect(navigation.getByRole("link", { name: "Current Vendors" })).toHaveAttribute("href", "/admin/vendors");
     await expect(navigation.getByRole("link", { name: "Authenticator" })).toHaveAttribute("aria-current", "page");
     await page.getByRole("button", { name: "Sign out" }).click();
@@ -99,7 +146,17 @@ test("admin sign-in verifies the Google mailbox and requires the authenticator b
     expect(registered).toBe(false);
     await page.goto("/admin/access");
     await expect(page).toHaveURL(/\/admin\/sign-in$/);
+    await googleLogin();
+    await page.getByRole("button", { name: "Use authenticator app" }).click();
+    await expect(page.getByText("Enter the code from your authenticator.")).toBeVisible();
+    await expect(page.getByText("FIXTURESETUPKEY")).toHaveCount(0);
+    expect(starts).toBe(2);
+    await page.getByLabel("Authenticator code").fill("123456");
+    await page.getByRole("button", { name: "Verify code" }).click();
+    await expect(page).toHaveURL(/\/admin$/);
+    await expect(page.getByRole("heading", { name: "CampusBite Admin" })).toBeVisible();
   } finally {
+    finishVerification();
     fixture.closeAllConnections();
     await new Promise<void>(resolve => fixture.close(() => resolve()));
   }

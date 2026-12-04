@@ -6,7 +6,7 @@ import type { PickupSlot } from "@/lib/campus";
 type Quote = { slots: PickupSlot[]; message?: string };
 type Snapshot = Quote & {key:string; received:number};
 
-export function usePickupAvailability(query: string | null, refresh: number, poll = true) {
+export function usePickupAvailability(query: string | null, refresh: number) {
   const [snapshot,setSnapshot] = useState<Snapshot>();
   useEffect(()=>{
     if (!query) return;
@@ -27,7 +27,7 @@ export function usePickupAvailability(query: string | null, refresh: number, pol
       } finally { clearTimeout(timeout); controller=undefined; }
     }
     void load();
-    const timer = poll ? window.setInterval(load,10000) : undefined;
+    const timer = window.setInterval(load,10000);
     document.addEventListener("visibilitychange",load);
     window.addEventListener("online",load);
     return ()=>{
@@ -35,6 +35,6 @@ export function usePickupAvailability(query: string | null, refresh: number, pol
       document.removeEventListener("visibilitychange",load);
       window.removeEventListener("online",load);
     };
-  },[query,refresh,poll]);
+  },[query,refresh]);
   return snapshot?.key===query ? snapshot : undefined;
 }
