@@ -1,3 +1,6 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 
 test("unknown storefronts return HTTP 404 in preview", async ({ request }) => {
@@ -5,6 +8,24 @@ test("unknown storefronts return HTTP 404 in preview", async ({ request }) => {
     const response = await request.get(path);
     expect(response.status()).toBe(404);
     expect(await response.text()).toContain("This page is unavailable");
+  }
+});
+
+test("reviews still load when a legacy review file is malformed", async ({ request }) => {
+  const directory = join(".data", "playwright-reviews");
+  const now = Date.now();
+  const review = { id: randomUUID(), name: "Student", rating: 5, comment: "Quick pickup.", createdAt: new Date(now).toISOString() };
+  const validFile = join(directory, `${now}-${review.id}.json`);
+  const malformedFile = join(directory, `${now + 1}-${randomUUID()}.json`);
+  await mkdir(directory, { recursive: true });
+  try {
+    await writeFile(validFile, JSON.stringify(review), { flag: "wx" });
+    await writeFile(malformedFile, "{", { flag: "wx" });
+    const response = await request.get("/api/reviews");
+    expect(response.status()).toBe(200);
+    expect(await response.json()).toEqual({ reviews: expect.arrayContaining([review]) });
+  } finally {
+    await Promise.all([rm(validFile, { force: true }), rm(malformedFile, { force: true })]);
   }
 });
 

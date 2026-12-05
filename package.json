@@ -9,7 +9,7 @@
     "preflight": "node scripts/check-deployment.mjs",
     "lint": "eslint src scripts next.config.ts playwright.config.ts",
     "typecheck": "tsc --noEmit",
-    "test:policies": "node --test tests/staff-access.test.mjs tests/commerce.test.mjs tests/vendor-onboarding.test.mjs tests/student-recovery.test.mjs",
+    "test:policies": "node --test tests/staff-access.test.mjs tests/commerce.test.mjs tests/vendor-onboarding.test.mjs tests/student-recovery.test.mjs tests/deployment-config.test.mjs",
     "test:e2e": "playwright test"
   },
   "dependencies": {

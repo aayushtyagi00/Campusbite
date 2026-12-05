@@ -5,6 +5,24 @@ import { expect, test } from "@playwright/test";
 
 test.use({ baseURL: "http://127.0.0.1:3109" });
 
+test("student sign-in can be retried after an interrupted request", async ({ page }) => {
+  let interrupted = false;
+  await page.route("**/sign-in", async route => {
+    if (route.request().method() === "POST" && route.request().headers()["next-action"]) {
+      interrupted = true;
+      await route.abort();
+    } else await route.continue();
+  });
+  await page.goto("/sign-in");
+  await page.getByLabel("Email", { exact: true }).fill("student@example.test");
+  await page.getByLabel("Password", { exact: true }).fill("fixture-password");
+  const signIn = page.getByRole("button", { name: "Sign in", exact: true });
+  await signIn.click();
+  await expect(page.getByText("Could not complete the account request. Please try again.")).toBeVisible();
+  await expect(signIn).toBeEnabled();
+  expect(interrupted).toBe(true);
+});
+
 test("public requests have browser protections and bounded bodies", async ({ request }) => {
   const page = await request.get("/auth/student/callback", { maxRedirects: 0 });
   expect(page.status()).toBe(303);
@@ -83,6 +101,8 @@ test("reviews verify the challenge before charging the client and site quotas", 
 test("signup passes form verification before requesting an email", async ({page}) => {
   let signups = 0;
   let signupRedirect: string | null = null;
+  let releaseSignup!: () => void;
+  const pendingSignup = new Promise<void>(resolve => { releaseSignup = resolve; });
   const quotas: string[] = [];
   const fixture = createServer(async (req,res) => {
     res.setHeader("content-type","application/json");
@@ -96,6 +116,7 @@ test("signup passes form verification before requesting an email", async ({page}
     if (path === "/auth/v1/signup") {
       signups++;
       signupRedirect = new URL(req.url!, "http://localhost").searchParams.get("redirect_to");
+      await pendingSignup;
       return res.end(JSON.stringify({ id:"00000000-0000-4000-8000-000000000508", email:"new@example.test" }));
     }
     return res.end("[]");
@@ -127,11 +148,18 @@ test("signup passes form verification before requesting an email", async ({page}
     expect(quotas).toEqual([]);
     await page.getByLabel("Fixture verification").fill("signup-fixture");
     await page.getByRole("button",{name:"Create account"}).click();
+    await expect.poll(() => signups).toBe(1);
+    await expect(page.getByLabel("Email", { exact: true })).not.toBeEditable();
+    releaseSignup();
     await expect(page.getByRole("heading",{name:"Confirm your email"})).toBeVisible();
+    await expect(page.getByLabel("Email", { exact: true })).toHaveValue("new@example.test");
     expect(signups).toBe(1);
     expect(signupRedirect).toBe("http://127.0.0.1:3109");
     expect(quotas).toEqual(["student-sign-up-network","student-sign-up"]);
-  } finally { await new Promise<void>(resolve=>fixture.close(()=>resolve())); }
+  } finally {
+    releaseSignup();
+    await new Promise<void>(resolve=>fixture.close(()=>resolve()));
+  }
 });
 
 test("password sign-in isolates account limits and offers verification during unattributed traffic spikes", async ({ page }) => {
@@ -554,7 +582,16 @@ test("an applicant saves and reopens a draft, attaches a PDF, and submits the sa
     await page.goto("/vendor/onboarding");
     await page.getByRole("link",{name:"New application"}).click();
     await page.getByLabel("Shop name",{exact:true}).fill("Fourth Kitchen");
-    await page.getByRole("button",{name:"Save draft"}).click();
+    const saveDraft = page.getByRole("button",{name:"Save draft"});
+    const interrupted = "**/vendor/onboarding/new";
+    await page.route(interrupted, route => route.request().method() === "POST" ? route.abort() : route.continue());
+    await saveDraft.click();
+    await expect(page.getByText("Could not confirm the save. Check My applications before trying again.")).toBeVisible();
+    await expect(saveDraft).toBeEnabled();
+    await expect(page.getByLabel("Shop name",{exact:true})).toHaveValue("Fourth Kitchen");
+    expect(application).toBeUndefined();
+    await page.unroute(interrupted);
+    await saveDraft.click();
     await expect(page.getByRole("heading",{name:"Fourth Kitchen"})).toBeVisible();
     await page.reload();
     await expect(page.getByLabel("Shop name",{exact:true})).toHaveValue("Fourth Kitchen");
@@ -754,12 +791,15 @@ test("admin navigation keeps the current workspace visible during a slow shop qu
       const id = query.get("id");
       return res.end(JSON.stringify(id ? shops.filter(shop => id === "eq." + shop.id) : shops));
     }
-    if (path === "/rest/v1/rpc/campusbite_grant_vendor_access") {
-      const { p_shop_id, p_email, p_role } = JSON.parse(body);
-      grants.push({ shop_id: p_shop_id, email: p_email, role: p_role });
-      return res.end();
-    }
     if (path === "/rest/v1/vendor_access") {
+      if (req.method === "POST") {
+        const grant = JSON.parse(body);
+        if (grants.some(existing => existing.shop_id === grant.shop_id && existing.email === grant.email)) {
+          return res.writeHead(409).end('{"code":"23505","message":"Duplicate member"}');
+        }
+        grants.push(grant);
+        return res.writeHead(201).end();
+      }
       const rows = grants.filter(g => "eq." + g.shop_id === query.get("shop_id"));
       if (req.method === "PATCH") {
         const target = rows.find(g => "eq." + g.email === query.get("email") && "eq." + g.role === query.get("role"));
@@ -794,6 +834,11 @@ test("admin navigation keeps the current workspace visible during a slow shop qu
     await page.getByRole("button", { name: "Grant access to Second kitchen" }).click();
     const memberRole = page.getByLabel(`Role for ${email}`);
     await expect(memberRole).toHaveValue("staff");
+    await page.getByLabel("Approved email").fill(email);
+    await page.getByRole("combobox", { name: "Role", exact: true }).selectOption("owner");
+    await page.getByRole("button", { name: "Grant access to Second kitchen" }).click();
+    await expect(page.getByText("This person already has access. Use Change role below.")).toBeVisible();
+    expect(grants).toEqual([{ shop_id: newShop.id, email, role: "staff" }]);
     await memberRole.selectOption("manager");
     await page.getByRole("button", { name: "Change role" }).click();
     await expect.poll(() => grants).toEqual([{ shop_id: newShop.id, email, role: "manager" }]);

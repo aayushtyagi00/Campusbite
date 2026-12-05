@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { unstable_rethrow } from "next/navigation";
 import { applicantCode } from "@/lib/onboarding-actions";
 import { Challenge } from "./challenge";
 import { Notice } from "./ui";
@@ -25,6 +26,9 @@ export function ApplicantEntry({ disabled, email, siteKey }: { disabled: boolean
       const result = await applicantCode(sent, form);
       setMessage(result.message);
       if (!result.error) setSent(true);
+    } catch (error) {
+      unstable_rethrow(error);
+      setMessage("Could not complete your email verification. Please try again.");
     } finally {
       if (!sent) setChallengeVersion(version => version + 1);
       setBusy(false);

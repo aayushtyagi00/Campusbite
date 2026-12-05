@@ -25,12 +25,18 @@ async function fileReviews(): Promise<Review[]> {
   });
   const recent = files.filter(file => /^\d{13}-[a-f\d-]{36}\.json$/.test(file))
     .sort().reverse().slice(0, reviewLimits.recent);
-  return Promise.all(recent.map(async file => {
-    const row = JSON.parse(await readFile(join(directory, file), "utf8"));
-    const fields = validateReview(row);
-    if (!fields || typeof row.id !== "string" || !Number.isFinite(Date.parse(row.createdAt))) throw new Error("Invalid review");
-    return { id: row.id, ...fields, createdAt: row.createdAt };
+  const reviews = await Promise.all(recent.map(async file => {
+    try {
+      const row = JSON.parse(await readFile(join(directory, file), "utf8"));
+      const fields = validateReview(row);
+      if (!fields || typeof row.id !== "string" || typeof row.createdAt !== "string" || !Number.isFinite(Date.parse(row.createdAt))) return;
+      return { id: row.id, ...fields, createdAt: row.createdAt };
+    } catch (error) {
+      if (error instanceof SyntaxError || (error as NodeJS.ErrnoException).code === "ENOENT") return;
+      throw error;
+    }
   }));
+  return reviews.filter(review => review !== undefined);
 }
 
 export async function GET() {
@@ -41,7 +47,8 @@ export async function GET() {
       ? await service.from("campus_reviews").select(reviewFields).order("created_at", { ascending: false }).order("id", { ascending: false }).limit(reviewLimits.recent)
       : null;
     if (stored?.error) throw stored.error;
-    const reviews = [...(stored?.data ?? []), ...await fileReviews()]
+    const local = service ? await fileReviews().catch(() => []) : await fileReviews();
+    const reviews = [...(stored?.data ?? []), ...local]
       .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)).slice(0, reviewLimits.recent);
     return Response.json({ reviews }, { headers });
   } catch {
@@ -100,7 +107,7 @@ export async function POST(request: Request) {
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "EEXIST") return tooFrequent(60);
       throw error;
-    } finally { await rm(temporary, { force: true }); }
+    } finally { await rm(temporary, { force: true }).catch(() => undefined); }
     return Response.json({ review }, { status: 201, headers });
   } catch {
     return Response.json({ error: "Your review could not be saved. Please try again." }, { status: 503, headers });

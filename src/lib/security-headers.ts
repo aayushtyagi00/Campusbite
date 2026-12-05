@@ -1,10 +1,10 @@
+import { supabaseProjectUrl } from "./deployment-config.mjs";
+
 function supabaseOrigins() {
   const origins = new Set<string>();
-  for (const url of [process.env.SUPABASE_URL, process.env.STUDENT_SUPABASE_URL]) {
-    if (!url || !URL.canParse(url)) continue;
-    const { origin, protocol } = new URL(url);
-    if (protocol !== "http:" && protocol !== "https:") continue;
-    origins.add(origin);
+  for (const configured of [process.env.SUPABASE_URL, process.env.STUDENT_SUPABASE_URL]) {
+    const url = supabaseProjectUrl(configured);
+    if (url) origins.add(url.origin);
   }
   return [...origins];
 }

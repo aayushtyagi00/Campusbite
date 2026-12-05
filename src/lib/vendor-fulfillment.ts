@@ -112,10 +112,6 @@ export async function writeMenuItem(shop: string, itemId: string | null, revisio
     return failure("Check the item details, price and prep time.");
   const upload = form.get("upload");
   const replacingPhoto = upload instanceof File && upload.size > 0;
-  let photo = field(form,"photo");
-  if (!replacingPhoto && photo && !/^[\w-]+$/.test(photo) && !menuPhotoPath(photo, shop)) {
-    return failure("Invalid menu photo. Choose a replacement image.");
-  }
   let previousPhoto = "";
   if (itemId) {
     const listing = await session.client.from("commerce_stalls").select("slug").eq("shop_id", shop).maybeSingle();
@@ -125,8 +121,7 @@ export async function writeMenuItem(shop: string, itemId: string | null, revisio
     if (current.error || !current.data || current.data.revision !== revision) return failure("Reload the latest menu.");
     previousPhoto = current.data.photo;
   }
-  // Uploaded photos belong to the item that uploaded them until it replaces or removes them.
-  if (!replacingPhoto && menuPhotoPath(photo, shop) && photo !== previousPhoto) return failure("Invalid menu photo.");
+  let photo = form.get("remove_photo") === "on" ? "" : previousPhoto;
   const units = field(form,"stock");
   if (units && (!/^\d+$/.test(units) || !Number.isSafeInteger(Number(units)) || Number(units)>1000000))
     return failure("Enter a whole stock count between 0 and 1,000,000, or leave it blank for unlimited stock.");

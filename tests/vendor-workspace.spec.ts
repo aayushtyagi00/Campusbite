@@ -35,6 +35,8 @@ test("vendor staff can refresh and act on a shop order, and managers can edit th
     items:[{name:"Mint wrap",qty:1,price:6200}],preparation_note:"Less chilli",accept_until:new Date(Date.now()+90000).toISOString(),
     prep_minutes:8,amount_paise:6200,rejection_reason:"",refund:"None",events:[{status:"Payment captured",at:Date.now()}]};
   const menu:Record<string,unknown>[]=[];
+  const photos = new Set<string>();
+  const thumbnail = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+Vxo0AAAAASUVORK5CYII=","base64");
   const availableStart = Math.ceil((Date.now()+30*60000)/60000)*60000;
   let availableSlots = [{start:availableStart,end:availableStart+15*60000}];
   let availabilityDown = false;
@@ -47,15 +49,30 @@ test("vendor staff can refresh and act on a shop order, and managers can edit th
     const body=raw && req.headers["content-type"]?.includes("application/json") ? JSON.parse(raw) : {};
     res.setHeader("Content-Type","application/json");
     const rows=(items:unknown[])=>res.end(JSON.stringify(req.headers.accept?.includes("vnd.pgrst.object") ? items[0] ?? null : items));
+    if (url.pathname.startsWith("/storage/v1/object/menu-photos/") && req.method==="POST") {
+      const path = url.pathname.slice("/storage/v1/object/menu-photos/".length);
+      photos.add(path);
+      return res.end(JSON.stringify({ Key: "menu-photos/" + path }));
+    }
+    const publicPhotos = "/storage/v1/object/public/menu-photos/";
+    if (url.pathname.startsWith(publicPhotos) && photos.has(url.pathname.slice(publicPhotos.length))) {
+      return res.writeHead(200,{"Content-Type":"image/png"}).end(thumbnail);
+    }
     switch(url.pathname) {
       case "/auth/v1/user": return res.end(JSON.stringify(req.headers.authorization==="Bearer local-student" ? student : user));
       case "/rest/v1/rpc/campusbite_vendor_session": return res.end(JSON.stringify(registered));
       case "/rest/v1/vendor_access": return rows([{role,email:user.email,shop_id:shop,created_at:user.email_confirmed_at}]);
       case "/rest/v1/vendor_shops": return rows([{id:shop,name:"Campus Kitchen"}]);
-      case "/rest/v1/commerce_stalls": return rows([store]);
-      case "/rest/v1/commerce_menu": return rows(menu);
+      case "/rest/v1/commerce_stalls":
+        return rows(!url.searchParams.has("photo") || url.searchParams.get("photo")==="eq."+store.photo ? [store] : []);
+      case "/rest/v1/commerce_menu":
+        return rows(menu.filter(item => ["id", "photo"].every(field => !url.searchParams.has(field) ||
+          url.searchParams.get(field)==="eq."+item[field])));
       case "/rest/v1/vendor_sales": return rows([]);
-      case "/rest/v1/rpc/campusbite_consume_attempt": return res.end(JSON.stringify(["pickup-availability","student-checkout"].includes(body.p_bucket)));
+      case "/rest/v1/rpc/campusbite_consume_attempt": return res.end(JSON.stringify(["pickup-availability","student-checkout","menu-photo-upload"].includes(body.p_bucket)));
+      case "/storage/v1/object/menu-photos":
+        for (const path of body.prefixes) photos.delete(path);
+        return res.end("[]");
       case "/rest/v1/razorpay_environment": return rows([{mode:"test"}]);
       case "/rest/v1/ordering_control": return rows([{paused:false}]);
       case "/rest/v1/rpc/commerce_reserve": {
@@ -88,7 +105,13 @@ test("vendor staff can refresh and act on a shop order, and managers can edit th
         order.status="rejected"; order.rejection_reason=body.reason; order.refund="Requested"; return res.end("true");
       case "/rest/v1/rpc/vendor_application_summary": return res.end('{"status":"approved","document_count":1,"agreement_version":"pilot-v1","agreed_at":"2026-01-01"}');
       case "/rest/v1/rpc/vendor_earnings": return res.end('{"orders":1,"captured":6200,"refunded":0,"refund_pending":6200}');
-      case "/rest/v1/rpc/vendor_write_item": menu.push({...body.fields,id:body.item_id,revision:0,stall_slug:store.slug}); return res.end("null");
+      case "/rest/v1/rpc/vendor_write_item": {
+        const index = menu.findIndex(item=>item.id===body.item_id);
+        const item = {...body.fields,id:body.item_id,revision:body.expected_revision+1,stall_slug:store.slug};
+        if (index<0) menu.push(item);
+        else menu[index]=item;
+        return res.end("null");
+      }
       case "/rest/v1/rpc/vendor_save_category":
         if (body.previous_name) {
           store.menu_categories=store.menu_categories.map(c=>c===body.previous_name ? body.new_name : c);
@@ -120,6 +143,18 @@ test("vendor staff can refresh and act on a shop order, and managers can edit th
     await context.addCookies([{name:"campusbite-staff",value:"base64-"+Buffer.from(JSON.stringify(session)).toString("base64url"),url:"http://127.0.0.1:3109"}]);
     await page.addInitScript(()=>{ const create = AudioContext.prototype.createOscillator;
       AudioContext.prototype.createOscillator=function(){ document.documentElement.dataset.sounds=String(Number(document.documentElement.dataset.sounds ?? 0)+1); return create.call(this); };
+      const BrowserEventSource = window.EventSource;
+      window.EventSource = class extends BrowserEventSource {
+        constructor(url: string | URL, options?: EventSourceInit) {
+          super(url, options);
+          this.addEventListener("message", event => {
+            if (event.data==="change") {
+              const dataset = document.documentElement.dataset;
+              dataset.orderChanges = String(Number(dataset.orderChanges ?? 0)+1);
+            }
+          });
+        }
+      };
     });
     await page.goto("/vendor/dashboard");
     await expect(page).toHaveURL(/\/vendor\/sign-in$/);
@@ -138,6 +173,33 @@ test("vendor staff can refresh and act on a shop order, and managers can edit th
     notify();
     await expect(page.getByRole("link",{name:"CB-NEW"})).toBeVisible({timeout:3000});
     await expect(page.locator("html")).toHaveAttribute("data-sounds","3");
+    const refresh = page.getByRole("button",{name:"Refresh",exact:true});
+    await expect(refresh).toBeEnabled();
+    const feedUrl = "**/api/vendor/shops/"+shop+"/orders";
+    const feedStarted = Promise.withResolvers<void>();
+    const releaseFeed = Promise.withResolvers<void>();
+    let feedRequests = 0;
+    await page.route(feedUrl, async route=>{
+      if (++feedRequests===1) {
+        feedStarted.resolve();
+        await releaseFeed.promise;
+      }
+      await route.continue();
+    });
+    try {
+      notify();
+      await feedStarted.promise;
+      notify();
+      notify();
+      await expect(page.locator("html")).toHaveAttribute("data-order-changes","4");
+      expect(feedRequests).toBe(1);
+      releaseFeed.resolve();
+      await expect.poll(()=>feedRequests).toBe(2);
+      await expect(refresh).toBeEnabled();
+    } finally {
+      releaseFeed.resolve();
+      await page.unroute(feedUrl);
+    }
     incoming=undefined; notify();
     await expect(page.getByRole("link",{name:"CB-NEW"})).toHaveCount(0);
     blocked=true;
@@ -164,8 +226,22 @@ test("vendor staff can refresh and act on a shop order, and managers can edit th
     await page.getByLabel("Preparation time (minutes)").fill("4");
     await page.getByLabel("Dietary label").fill("Vegetarian");
     await page.getByLabel("Description and allergens").fill("Tea with mint");
+    await page.getByLabel("Item photo").setInputFiles({ name:"mint-tea.png", mimeType:"image/png", buffer:thumbnail });
     await page.getByRole("button",{name:"Create item"}).click();
     await expect(page.getByText("Mint tea",{exact:true})).toBeVisible();
+    expect(photos.size).toBe(1);
+    const photoPath = Array.from(photos)[0];
+    expect(menu[0].photo).toBe("menu:"+photoPath);
+    const photoUrl = "/api/menu-photos/"+photoPath;
+    await expect(page.locator("img.vendor-thumb")).toHaveAttribute("src",photoUrl);
+    expect(await (await page.request.get(photoUrl)).body()).toEqual(thumbnail);
+    await page.getByText("Mint tea",{exact:true}).click();
+    await page.getByLabel("Remove current photo").check();
+    await page.getByRole("button",{name:"Save item",exact:true}).click();
+    await expect(page.getByLabel("Remove current photo")).toHaveCount(0);
+    expect(menu[0].photo).toBe("");
+    expect(photos.size).toBe(0);
+    expect((await page.request.get(photoUrl)).status()).toBe(404);
     await page.getByLabel("Tea blends category name").fill("House teas");
     await page.getByRole("button",{name:"Rename Tea blends",exact:true}).click();
     await expect(page.getByLabel("House teas category name")).toBeAttached();

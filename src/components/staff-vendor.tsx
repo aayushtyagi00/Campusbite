@@ -36,21 +36,26 @@ export function OrderBoard({shop,selected,initial,serverTime,live}: {shop:string
   const seen = useRef(new Set(initial?.filter(o=>o.status==="awaiting").map(o=>o.id)));
   const clockOffset = useRef(0);
   const request = useRef<AbortController|null>(null);
+  const realtimeRefreshQueued = useRef(false);
   const path = "/api/vendor/shops/"+shop;
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async function refresh() {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
+    realtimeRefreshQueued.current = false;
     setBusy(true);
     const timeout = setTimeout(()=>controller.abort("timeout"),8000);
     try {
       const response = await fetch(path+"/orders"+(selected ? "?order="+selected : ""),{cache:"no-store",signal:controller.signal});
+      if (request.current !== controller) return;
+      controller.signal.throwIfAborted();
       if (!response.ok) {
         if ([401,403].includes(response.status)) { setAccessLost(true); setOrders([]); }
         throw new Error("Feed unavailable");
       }
       const data: {orders:BoardOrder[];serverTime:number} = await response.json();
       if (request.current !== controller) return;
+      controller.signal.throwIfAborted();
       const incoming = data.orders.filter(o=>o.status==="awaiting" && deadline(o)>data.serverTime).map(o=>o.id);
       if (audio.current?.state==="running" && incoming.some(id=>!seen.current.has(id))) sound(audio.current);
       seen.current = new Set(incoming);
@@ -60,7 +65,11 @@ export function OrderBoard({shop,selected,initial,serverTime,live}: {shop:string
       if (request.current===controller && (!controller.signal.aborted || controller.signal.reason==="timeout")) setConnected(false);
     } finally {
       clearTimeout(timeout);
-      if (request.current===controller) { request.current=null; setBusy(false); }
+      if (request.current===controller) {
+        request.current=null;
+        if (realtimeRefreshQueued.current) void refresh();
+        else setBusy(false);
+      }
     }
   },[path,selected]);
 
@@ -68,13 +77,18 @@ export function OrderBoard({shop,selected,initial,serverTime,live}: {shop:string
     let stream:EventSource|null = null;
     function disconnect() { stream?.close(); stream=null; setSubscribed(false); }
     function sync() {
-      if (!navigator.onLine) { disconnect(); setConnected(false); return; }
+      if (!navigator.onLine) {
+        disconnect(); realtimeRefreshQueued.current=false; request.current?.abort(); setConnected(false);
+        return;
+      }
       if (!document.hidden) void refresh();
       if (!stream && !accessLost) {
         stream = new EventSource(path+"/events");
         stream.onmessage = event=>{
           if (event.data==="connected") setSubscribed(true);
-          void refresh();
+          // Let the in-flight fetch finish, then request the latest snapshot once.
+          if (request.current) realtimeRefreshQueued.current=true;
+          else void refresh();
         };
         stream.onerror = ()=>setSubscribed(false);
       }
@@ -85,7 +99,7 @@ export function OrderBoard({shop,selected,initial,serverTime,live}: {shop:string
     document.addEventListener("visibilitychange",sync);
     window.addEventListener("online",sync); window.addEventListener("offline",sync);
     return ()=>{
-      disconnect(); request.current?.abort(); window.clearInterval(poll); window.clearInterval(tick);
+      disconnect(); realtimeRefreshQueued.current=false; request.current?.abort(); window.clearInterval(poll); window.clearInterval(tick);
       document.removeEventListener("visibilitychange",sync);
       window.removeEventListener("online",sync); window.removeEventListener("offline",sync);
     };

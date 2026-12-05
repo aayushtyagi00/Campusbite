@@ -3,6 +3,7 @@ import { PushControl } from "./push-control";
 import { Challenge } from "./challenge";
 
 import Link from "next/link";
+import { unstable_rethrow } from "next/navigation";
 import { useState, type FormEvent } from "react";
 import { saveStudentProfile, studentAuth } from "@/lib/student-auth-actions";
 import type { StudentProfile } from "@/lib/student-profile";
@@ -31,9 +32,13 @@ export function LiveStudentAccount({ section, email, profile, returnTo, googleEr
       if (result.error) setMessage(result.error);
       if (result.challenge) setSignInChallenge(true);
       if (result.next) {
+        setAddress(String(form.get("email") ?? ""));
         setStep(result.next);
         setMessage("Check your email for a verification code.");
       }
+    } catch (error) {
+      unstable_rethrow(error);
+      setMessage("Could not complete the account request. Please try again.");
     } finally {
       setPending(false);
       if (operation === "sign-up" || (operation === "sign-in" && signInChallenge)) setChallengeVersion(version => version + 1);
@@ -77,7 +82,7 @@ export function LiveStudentAccount({ section, email, profile, returnTo, googleEr
       {section === "sign-in" && <button className="button secondary" disabled={pending} onClick={() => void run("google")}>Continue with Google</button>}
       <form className="stack" onSubmit={submit}>
         {step === "sign-up" && <label className="field">Display name<input name="name" autoComplete="name" maxLength={80} required /></label>}
-        <label className="field">Email<input type="email" name="email" autoComplete="email" required value={address} readOnly={inputCode} onChange={event => setAddress(event.target.value)} /></label>
+        <label className="field">Email<input type="email" name="email" autoComplete="email" required value={address} readOnly={inputCode || (pending && step === "sign-up")} onChange={event => setAddress(event.target.value)} /></label>
         {inputCode && <label className="field">Verification code<input name="code" autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6,10}" required /></label>}
         {password && <label className="field">Password<input type="password" name="password" minLength={8} maxLength={72} autoComplete={step === "sign-in" ? "current-password" : "new-password"} required /></label>}
         {step === "sign-up" && <label className="field">Confirm password<input name="confirmation" autoComplete="new-password" type="password" minLength={8} maxLength={72} required /></label>}

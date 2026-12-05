@@ -71,7 +71,8 @@ export async function verifyStudentRecovery(attempt: string, method: "link" | "c
     let transient = false;
     if (method === "link" ? /^[a-zA-Z0-9_-]{32,256}$/.test(credential) : /^\d{6,10}$/.test(credential)) {
       try {
-        const result = await isolatedAuth(settings.url, settings.key).auth.verifyOtp(method === "link"
+        // Release the database reservation before its 30-second lease expires if Auth stalls.
+        const result = await isolatedAuth(settings.url, settings.key, AbortSignal.timeout(10000)).auth.verifyOtp(method === "link"
           ? { type: "recovery", token_hash: credential }
           : { type: "recovery", token: credential, email: address.trim().toLowerCase() });
         transient = !!result.error && (!result.error.status || result.error.status >= 500 || result.error.status === 429);
@@ -105,10 +106,11 @@ export async function setRecoveredPassword(form: FormData): Promise<Result> {
     if (!result.data) return { error: expired, restart: true };
     const authHeaders = { apikey: settings.key, Authorization: "Bearer " + openRecoveryValue(result.data), "Content-Type": "application/json" };
     const updated = await fetch(settings.url + "/auth/v1/user", { method: "PUT", headers: authHeaders,
-      body: JSON.stringify({ password }), cache: "no-store", signal: AbortSignal.timeout(10000) });
-    const scope = updated.ok ? "global" : "local";
+      body: JSON.stringify({ password }), cache: "no-store", signal: AbortSignal.timeout(10000) }).catch(() => null);
+    const scope = updated?.ok ? "global" : "local";
     const revoked = await fetch(settings.url + "/auth/v1/logout?scope=" + scope, { method: "POST", headers: authHeaders,
       signal: AbortSignal.timeout(5000) }).catch(() => null);
+    if (!updated) return { error: "Could not confirm the password change. Try signing in or request a new recovery email.", restart: true };
     if (!updated.ok) return { error: "Password update failed. Request a new email and choose a different password.", restart: true };
     if (!revoked?.ok) return { error: "Password updated. Other sessions could not be confirmed signed out. Contact support if you suspect account misuse.", restart: true };
     return { done: true };

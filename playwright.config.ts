@@ -18,7 +18,7 @@ export default defineConfig({
     reuseExistingServer: false,
   }, {
     command: "node scripts/start.mjs --port 3108",
-    env: { CAMPUSBITE_MODE: "preview", CAMPUSBITE_ALLOW_LOCAL_HTTP: "1", CAMPUSBITE_STAFF_ORIGIN: baseURL, SUPABASE_URL: "http://127.0.0.1:3111", SUPABASE_PUBLISHABLE_KEY: "test-key", SUPABASE_SECRET_KEY: "test-server-key", STUDENT_SUPABASE_URL: "", STUDENT_SUPABASE_PUBLISHABLE_KEY: "", TURNSTILE_SITE_KEY: "", TURNSTILE_SECRET_KEY: "" },
+    env: { CAMPUSBITE_MODE: "preview", CAMPUSBITE_ALLOW_LOCAL_HTTP: "1", CAMPUSBITE_STAFF_ORIGIN: baseURL, CAMPUSBITE_REVIEW_DIR: ".data/playwright-reviews", SUPABASE_URL: "http://127.0.0.1:3111", SUPABASE_PUBLISHABLE_KEY: "test-key", SUPABASE_SECRET_KEY: "test-server-key", STUDENT_SUPABASE_URL: "", STUDENT_SUPABASE_PUBLISHABLE_KEY: "", TURNSTILE_SITE_KEY: "", TURNSTILE_SECRET_KEY: "" },
     url: baseURL,
     reuseExistingServer: false,
     timeout: 120_000,

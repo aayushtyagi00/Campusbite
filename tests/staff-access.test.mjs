@@ -23,6 +23,110 @@ const authSchema = `
       as $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
   `;
 
+test("the catalog can find verified vendors before the optional pickup policy is installed", async t => {
+  const db = new PGlite();
+  t.after(() => db.close());
+  await db.exec(authSchema);
+  for (const file of ["202611180001_staff_access", "202612040004_catalog_shop_grant"]) {
+    await db.exec(await readFile(new URL(`../supabase/migrations/${file}.sql`, import.meta.url), "utf8"));
+  }
+  // Reproduce the catalog relations from before holding_minutes was added.
+  await db.exec(`
+    alter table public.vendor_applications drop constraint vendor_applications_status_check,
+      add column shop_id uuid unique references public.vendor_shops(id),
+      add column applicant_id uuid, add column verified_at timestamptz;
+    create table public.commerce_stalls (
+      slug text primary key, shop_id uuid unique references public.vendor_shops(id),
+      published boolean not null, standing text not null
+    );
+    alter table public.commerce_stalls enable row level security;
+    grant select on public.commerce_stalls, public.vendor_applications to service_role;
+    insert into public.vendor_shops(name) values ('Verified vendor'), ('Legacy vendor');
+    insert into public.commerce_stalls(slug,shop_id,published,standing)
+      select case when name='Verified vendor' then 'verified-vendor' else 'legacy-vendor' end, id, true, 'approved'
+      from public.vendor_shops;
+    insert into public.vendor_applications(shop_name,contact_name,email,phone,location,status,shop_id,applicant_id,verified_at)
+      select name,'Fixture Contact','vendor@example.test','12345678','Campus','approved',id,gen_random_uuid(),
+        case when name='Verified vendor' then now() end from public.vendor_shops;
+  `);
+  await db.transaction(async tx => {
+    await tx.exec("set local role service_role");
+    const { rows } = await tx.query(`select s.slug from public.commerce_stalls s
+      join public.vendor_shops v on v.id=s.shop_id
+      join public.vendor_applications a on a.shop_id=v.id
+      where s.published and s.standing='approved' and a.status='approved'
+        and a.applicant_id is not null and a.verified_at is not null`);
+    assert.deepEqual(rows, [{ slug: "verified-vendor" }]);
+  });
+  const { rows: [grants] } = await db.query(`select
+    has_column_privilege('service_role', 'public.vendor_shops', 'name', 'select') as service_shop_name,
+    has_column_privilege('anon', 'public.vendor_shops', 'id', 'select') as public_shop_id`);
+  assert.deepEqual(grants, { service_shop_name: false, public_shop_id: false });
+});
+
+test("push workers lease eligible jobs even when the oldest jobs are ineligible", async t => {
+  const db = new PGlite();
+  t.after(() => db.close());
+  await db.exec(authSchema);
+  const migrate = async file => db.exec(await readFile(new URL(`../supabase/migrations/${file}.sql`, import.meta.url), "utf8"));
+  await migrate("202611180001_staff_access");
+  // The notification queue shares a historical migration with the payment worker.
+  // Model the queue, Auth, and order columns it depends on without the payment worker.
+  await db.exec(`
+    create table auth.sessions (id uuid primary key, user_id uuid);
+    create table auth.identities (user_id uuid, provider text, provider_id text, identity_data jsonb);
+    create table auth.mfa_factors (user_id uuid, factor_type text, status text);
+    create function auth.jwt() returns jsonb language sql stable as $$ select '{}'::jsonb $$;
+    create table public.commerce_orders (
+      id uuid primary key, student_id uuid, shop_id uuid, status text, accept_until timestamptz
+    );
+    create table public.push_subscriptions (
+      endpoint text primary key, keys jsonb not null, audience text not null,
+      order_alerts boolean not null default true, refund_alerts boolean not null default true,
+      student_id uuid, email text, shop_id uuid
+    );
+    create table campusbite_private.push_jobs (
+      id bigint generated always as identity primary key,
+      endpoint text references public.push_subscriptions on delete cascade,
+      order_id uuid not null references public.commerce_orders,
+      topic text not null, body text not null, due timestamptz not null default now(),
+      attempts integer not null default 0, lease uuid, finished_at timestamptz
+    );
+  `);
+  await migrate("202611230007_admin_mfa");
+  await migrate("202611240004_vendor_access");
+  await migrate("202611240005_owner_admin");
+  const order = "10000000-0000-0000-0001-000000000001";
+  await db.query("insert into public.commerce_orders(id,student_id) values ($1,$2)", [order, ids.owner]);
+  await db.query(`insert into public.push_subscriptions(endpoint,keys,audience,student_id,order_alerts) values
+    ('opted-out','{}','student',$1,false),('active','{}','student',$1,true),('other-student','{}','student',$2,true)`,
+  [ids.owner, ids.stranger]);
+  await db.query(`insert into campusbite_private.push_jobs(endpoint,order_id,topic,body,due)
+    select 'opted-out',$1,'order','Earlier update',now()-interval '5 minutes' from generate_series(1,40)`, [order]);
+  await db.query(`insert into campusbite_private.push_jobs(endpoint,order_id,topic,body) values
+    ('active',$1,'order','Current update'),('other-student',$1,'order','Other account')`, [order]);
+  await migrate("202612040005_eligible_push_jobs");
+
+  const claim = () => db.transaction(async tx => {
+    await tx.exec("set local role service_role");
+    return (await tx.query("select endpoint,body,audience,lease from public.claim_order_push()")).rows;
+  });
+  const jobs = await claim();
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].endpoint, "active");
+  assert.equal(jobs[0].body, "Current update");
+  assert.equal(jobs[0].audience, "student");
+  assert.ok(jobs[0].lease);
+  const { rows: [queue] } = await db.query(`select count(*) filter (where lease is not null)::int as leased,
+    sum(attempts)::int as attempts from campusbite_private.push_jobs`);
+  assert.deepEqual(queue, { leased: 40, attempts: 40 });
+  assert.deepEqual(await claim(), []);
+  const { rows: [grants] } = await db.query(`select
+    has_function_privilege('authenticated', 'public.claim_order_push()', 'execute') as user_claim,
+    has_function_privilege('anon', 'public.claim_order_push()', 'execute') as public_claim`);
+  assert.deepEqual(grants, { user_claim: false, public_claim: false });
+});
+
 test("the legacy bootstrap keeps both portals closed until the current migrations are installed", async t => {
   const db = new PGlite();
   t.after(() => db.close());
@@ -38,6 +142,22 @@ test("the legacy bootstrap keeps both portals closed until the current migration
     assert.equal((await tx.query("select campusbite_is_admin() as ok")).rows[0].ok,false);
     assert.deepEqual((await tx.query("select * from vendor_access")).rows,[]);
     assert.deepEqual((await tx.query("select * from vendor_shops")).rows,[]);
+  });
+});
+
+test("legacy installations can stage a replacement owner without granting portal access", async t => {
+  const db = new PGlite();
+  t.after(() => db.close());
+  await db.exec(authSchema);
+  await db.exec(await readFile(new URL("../supabase/setup-campus-admin.sql", import.meta.url), "utf8"));
+  await db.exec(await readFile(new URL("../supabase/migrations/202612040006_legacy_owner_rotation.sql", import.meta.url), "utf8"));
+  const successor = "successor@example.test";
+  await db.query("insert into auth.users values ($1,$2,now())", [ids.admin, successor]);
+  await db.query("insert into public.staff_admins(email) values ($1)", [successor]);
+  await db.transaction(async tx => {
+    await tx.exec("set local role authenticated");
+    await tx.query("select set_config('request.jwt.claim.sub',$1,true)", [ids.admin]);
+    assert.deepEqual((await tx.query("select public.campusbite_is_admin() as granted")).rows, [{ granted: false }]);
   });
 });
 

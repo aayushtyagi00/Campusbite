@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { unstable_rethrow } from "next/navigation";
 import type { FoodCourt } from "@/lib/campus";
 import { saveApplication } from "@/lib/onboarding-actions";
 import type { VendorApplication } from "@/lib/staff/database";
@@ -17,6 +18,9 @@ export function ApplicationEditor({ application: a, id, initialName, courts }: {
     try {
       const result = await saveApplication(id, a?.revision ?? -1, submitter?.value === "submit", data);
       setMessage(result.message);
+    } catch (error) {
+      unstable_rethrow(error);
+      setMessage("Could not confirm the save. Check My applications before trying again.");
     } finally { setBusy(false); }
   }}>
     <h2>Business details</h2>

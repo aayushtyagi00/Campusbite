@@ -125,13 +125,18 @@ export async function ApplicationReview({ client, id }: { client: Client; id: st
     {a.shop_id && <Link className="button secondary" href={"/admin/vendors/" + a.shop_id}>Open shop record</Link>}
     {a.status === "submitted" && <StaffForm action={reviewApplication.bind(null, a.id, a.revision)} label="Start review"><input name="decision" type="hidden" value="under_review" /></StaffForm>}
     {a.status === "under_review" && <section className="panel panel-pad stack"><h2>Review decision</h2>
-      <StaffForm action={reviewApplication.bind(null, a.id, a.revision)} label="Save decision">
+      {shops?.error ? <>
+        <Notice>Existing shops could not be loaded.</Notice>
+        <form action={"/admin/applications/" + a.id}>
+          <button className="button secondary" type="submit">Retry loading shops</button>
+        </form>
+      </> : <StaffForm action={reviewApplication.bind(null, a.id, a.revision)} label="Save decision">
         <label className="field">Decision<select name="decision" required defaultValue=""><option value="">Choose a decision</option>
           <option value="changes_requested">Request corrections</option><option value="approved">Approve</option><option value="rejected">Reject</option></select></label>
         <label className="field">Message to the applicant<textarea name="note" maxLength={1000} /></label>
         <label className="field">Shop to grant on approval<select name="existing_shop"><option value="">Create a new shop</option>
           {shops?.data?.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
         <p>Approval grants {a.email} owner access to the selected shop. Give a reason when requesting corrections or rejecting an application.</p>
-      </StaffForm></section>}
+      </StaffForm>}</section>}
   </div>;
 }

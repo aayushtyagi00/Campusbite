@@ -232,3 +232,52 @@ test("a vendor confirms their mailbox, sets a password, and signs in to the assi
     await new Promise<void>(resolve => fixture.close(() => resolve()));
   }
 });
+
+test("admin review waits for existing shop choices before allowing approval", async ({ page, context }) => {
+  const user = { id: "00000000-0000-4000-8000-000000000310", email: "admin@example.test", email_confirmed_at: "2026-01-01T00:00:00Z" };
+  const application = { id: "00000000-0000-4000-8000-000000000311", shop_name: "Existing applicant", email: "vendor@example.test",
+    status: "under_review", documents: [], revision: 2 };
+  const shop = { id: "00000000-0000-4000-8000-000000000312", name: "Existing kitchen" };
+  let shopsUnavailable = true;
+  let reviewedShop: string | undefined;
+  const fixture = createServer(async (request, response) => {
+    const path = new URL(request.url!, "http://127.0.0.1").pathname;
+    response.setHeader("Content-Type", "application/json");
+    switch (path) {
+      case "/auth/v1/user": return response.end(JSON.stringify(user));
+      case "/rest/v1/rpc/campusbite_owner_state": return response.end('"granted"');
+      case "/rest/v1/vendor_applications": return response.end(JSON.stringify([application]));
+      case "/rest/v1/vendor_shops":
+        if (shopsUnavailable) return response.writeHead(500).end('{"message":"Temporarily unavailable"}');
+        return response.end(JSON.stringify([shop]));
+      case "/rest/v1/rpc/review_vendor_application": {
+        let raw = "";
+        for await (const chunk of request) raw += chunk;
+        const decision = JSON.parse(raw);
+        if (decision.decision === "approved" && decision.application_id === application.id) reviewedShop = decision.existing_shop;
+        return response.end("null");
+      }
+      default: return response.end("[]");
+    }
+  });
+  await new Promise<void>((resolve, reject) => fixture.once("error", reject).listen(3110, "127.0.0.1", resolve));
+  try {
+    const session = { access_token: "fixture-admin-review", refresh_token: "fixture-refresh", expires_at: Math.floor(Date.now() / 1000) + 3600, user };
+    await context.addCookies([{ name: "campusbite-staff", value: "base64-" + Buffer.from(JSON.stringify(session)).toString("base64url"),
+      url: "http://127.0.0.1:3109" }]);
+    await page.goto("/admin/applications/" + application.id);
+    await expect(page.getByText("Existing shops could not be loaded.")).toBeVisible();
+    const save = page.getByRole("button", { name: "Save decision" });
+    await expect(save).toHaveCount(0);
+    shopsUnavailable = false;
+    await page.getByRole("button", { name: "Retry loading shops" }).click();
+    await page.getByRole("combobox", { name: "Decision", exact: true }).selectOption("approved");
+    await page.getByRole("combobox", { name: "Shop to grant on approval" }).selectOption(shop.id);
+    await save.click();
+    await expect(page.getByText("Review saved.")).toBeVisible();
+    expect(reviewedShop).toBe(shop.id);
+  } finally {
+    fixture.closeAllConnections();
+    await new Promise<void>(resolve => fixture.close(() => resolve()));
+  }
+});

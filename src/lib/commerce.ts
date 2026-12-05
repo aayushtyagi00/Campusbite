@@ -5,12 +5,13 @@ import { unstable_cache } from "next/cache";
 import { cache } from "react";
 import { foodCourts, type FoodCourt } from "./campus";
 import type { FoodCourtId, Fulfillment, Stall } from "./campus";
+import { supabaseProjectUrl } from "./deployment-config.mjs";
 import type { StudentOrderHistory } from "./student-order-types";
 import { liveCommerce, studentIdentity } from "./student-auth";
 import type { CommerceMenuRow, Storefront } from "./staff/database";
 
 export const commerceDb = () => {
-  const url = process.env.SUPABASE_URL?.trim();
+  const url = supabaseProjectUrl(process.env.SUPABASE_URL)?.href;
   const secret = process.env.SUPABASE_SECRET_KEY?.trim();
   if (!url || !secret) throw new Error("Commerce database is unavailable");
   return createClient(url, secret, { auth: { persistSession: false, autoRefreshToken: false } });

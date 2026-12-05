@@ -50,6 +50,9 @@ Run `npm run preflight` with the target environment variables before deploying. 
 2. `202612010002_pickup_and_vendor_visibility.sql` updates pickup availability, stock holds, and manual shop publication.
 3. `202612040001_recovery_retry_throttle.sql` updates recovery quotas and adds the `student_finish_recovery_delivery` RPC.
 4. `202612040003_recovery_eligible_traffic.sql` keeps retries in mailbox cooldown from counting toward the shared recovery challenge threshold.
+5. `202612040004_catalog_shop_grant.sql` grants the commerce service access to shop IDs used in the public catalog join.
+6. `202612040005_eligible_push_jobs.sql` claims deliverable notifications before stale entries that still need processing.
+7. `202612040006_legacy_owner_rotation.sql` removes the obsolete fixed-email constraint from legacy admin setups. The configured owner and authenticator checks continue to govern admin access.
 
 ## Production sign-in on Vercel
 
@@ -162,7 +165,7 @@ Keep the production commerce database in `live` mode. Only the dedicated test de
 
    | Variable | Where it comes from |
    | --- | --- |
-   | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY` | Staff and commerce Supabase project |
+   | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY` | Staff and commerce Supabase project. Use HTTPS for hosted projects. Local production builds can use a loopback HTTP project with `CAMPUSBITE_ALLOW_LOCAL_HTTP=1`. |
    | `STUDENT_SUPABASE_URL`, `STUDENT_SUPABASE_PUBLISHABLE_KEY` | Optional pair for an existing separate student project. Leave both empty for shared Auth |
    | `CAMPUSBITE_STAFF_ORIGIN` | App origin, such as `http://127.0.0.1:3000` locally or your staging HTTPS origin |
    | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET` | Razorpay Dashboard → Test Mode → API Keys |

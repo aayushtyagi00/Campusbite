@@ -29,6 +29,8 @@ test("student saves preferences and resets by code or by email link on a second 
   let redirect = "", checks = 0, changes = 0, used = false;
   let schemaCompatible = false, emailRequests = 0;
   let rejectDelivery = true;
+  let stallVerification = false, losePasswordResponse = false;
+  let localLogouts = 0;
   const trafficKeys: string[] = [];
   const trafficHash = (value: string) => createHmac("sha256","test-server-key").update("student-recovery/"+value).digest("hex");
   const fixture = createServer(async (req,res) => {
@@ -65,6 +67,7 @@ test("student saves preferences and resets by code or by email link on a second 
       }
       if (url.pathname === "/auth/v1/verify") {
         checks++;
+        if (stallVerification) return;
         if (!used && body.type==="recovery" && (body.token==="123456" || body.token_hash===tokenHash)) {
           used=true; return res.end(JSON.stringify(session));
         }
@@ -72,11 +75,17 @@ test("student saves preferences and resets by code or by email link on a second 
       }
       if (url.pathname === "/auth/v1/user") {
         if (req.method === "PUT" && body.data) Object.assign(user.user_metadata,body.data);
-        if (req.method === "PUT" && body.password) changes++;
+        if (req.method === "PUT" && body.password) {
+          if (losePasswordResponse) return res.destroy();
+          changes++;
+        }
         return res.end(JSON.stringify(user));
       }
       if (url.pathname === "/auth/v1/logout" && url.searchParams.get("scope") === "global") return res.end("{}");
-      if (url.pathname === "/auth/v1/logout") return res.writeHead(400).end("{}");
+      if (url.pathname === "/auth/v1/logout") {
+        if (url.searchParams.get("scope") === "local") localLogouts++;
+        return res.writeHead(400).end("{}");
+      }
       return res.end("[]");
     } catch { return res.writeHead(500).end("{}"); }
   });
@@ -127,6 +136,12 @@ test("student saves preferences and resets by code or by email link on a second 
     await page.reload();
     await expect(page.getByRole("button",{name:/Resend in/})).toBeDisabled();
     await page.getByLabel("Verification code").fill("123456");
+    stallVerification = true;
+    await page.getByRole("button",{name:"Verify code"}).click();
+    await expect(page.getByText("Recovery is temporarily unavailable. Please try again.")).toBeVisible({timeout:20000});
+    const waiting = await db.query("select checks, verification from campusbite_private.student_recoveries where id=$1", [new URL(redirect).pathname.split("/").at(-1)]);
+    expect(waiting.rows).toEqual([{ checks: 0, verification: null }]);
+    stallVerification = false;
     await page.getByRole("button",{name:"Verify code"}).click();
     await expect(page.getByRole("heading",{name:"Set a new password"})).toBeVisible();
     await page.reload();
@@ -147,7 +162,7 @@ test("student saves preferences and resets by code or by email link on a second 
     const second = await other.newPage();
     await second.goto(linkPath+"#recovery="+tokenHash);
     await expect(second.getByRole("button",{name:"Confirm recovery link"})).toBeEnabled();
-    expect(checks).toBe(1);
+    expect(checks).toBe(2);
     expect(second.url()).not.toContain("#");
     await second.getByRole("button",{name:"Confirm recovery link"}).click();
     await second.getByLabel("New password",{exact:true}).fill("second-password-123");
@@ -158,7 +173,23 @@ test("student saves preferences and resets by code or by email link on a second 
     await second.reload();
     await second.getByRole("button",{name:"Confirm recovery link"}).click();
     await expect(second.getByText(/already been used/)).toBeVisible();
-    expect(checks).toBe(2);
+    expect(checks).toBe(3);
+    expect(changes).toBe(2);
+
+    await db.exec(`update campusbite_private.student_recoveries set requested_at=requested_at-interval '61 seconds',
+      delivered_at=delivered_at-interval '61 seconds'`);
+    await second.goto("/recovery");
+    await second.getByLabel("Email",{exact:true}).fill(user.email);
+    await second.getByRole("button",{name:"Email a code"}).click();
+    await second.getByLabel("Verification code").fill("123456");
+    await second.getByRole("button",{name:"Verify code"}).click();
+    await second.getByLabel("New password",{exact:true}).fill("third-password-123");
+    await second.getByLabel("Confirm new password").fill("third-password-123");
+    const previousLocalLogouts = localLogouts;
+    losePasswordResponse = true;
+    await second.getByRole("button",{name:"Save new password"}).click();
+    await expect(second.getByText(/Could not confirm the password change/)).toBeVisible();
+    expect(localLogouts).toBe(previousLocalLogouts + 1);
     expect(changes).toBe(2);
   } finally {
     await other.close();

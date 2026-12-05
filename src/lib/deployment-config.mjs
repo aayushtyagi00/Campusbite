@@ -51,11 +51,15 @@ export function portalOrigin(portal, env = process.env) {
   return url.protocol === "https:" || (loopback && url.protocol === "http:") ? url.origin : null;
 }
 
-/** @param {string} value */
-function supabaseUrl(value) {
-  if (!/^https?:\/\//i.test(value)) return null;
-  const url = URL.parse(value);
-  return url && !url.username && !url.password && !url.search && !url.hash ? url : null;
+/** @param {string | undefined} value @param {NodeJS.ProcessEnv} env */
+export function supabaseProjectUrl(value, env = process.env) {
+  const configured = value?.trim();
+  if (!configured || !/^https?:\/\//i.test(configured)) return null;
+  const url = URL.parse(configured);
+  if (!url || url.username || url.password || url.search || url.hash) return null;
+  if (url.protocol === "https:") return url;
+  const localHttp = env.VERCEL !== "1" && (env.NODE_ENV !== "production" || env.CAMPUSBITE_ALLOW_LOCAL_HTTP === "1");
+  return localHttp && loopbackHost(url.hostname) ? url : null;
 }
 
 /** @param {NodeJS.ProcessEnv} env */
@@ -64,11 +68,10 @@ export function publicAuthConfigurationProblem(env = process.env) {
   const key = env.STUDENT_SUPABASE_PUBLISHABLE_KEY?.trim();
   if (!url && !key) return null;
   if (!url || !key) return "Set both STUDENT_SUPABASE_URL and STUDENT_SUPABASE_PUBLISHABLE_KEY for separate Auth, or leave both blank for shared Auth.";
-  const project = supabaseUrl(url);
-  const localHttp = env.VERCEL !== "1" && (env.NODE_ENV !== "production" || env.CAMPUSBITE_ALLOW_LOCAL_HTTP === "1");
-  if (!project || (project.protocol !== "https:" && !(localHttp && loopbackHost(project.hostname))))
+  const project = supabaseProjectUrl(url, env);
+  if (!project)
     return "Set STUDENT_SUPABASE_URL to a valid HTTPS project URL, or use a loopback Auth project for local testing.";
-  const staff = supabaseUrl(env.SUPABASE_URL?.trim() ?? "");
+  const staff = supabaseProjectUrl(env.SUPABASE_URL, env);
   if (project.origin === staff?.origin) return "For shared Auth, leave both STUDENT_SUPABASE overrides blank.";
   return null;
 }
@@ -80,5 +83,5 @@ export function publicAuthProject(env = process.env) {
   const separate = Boolean(studentUrl || studentKey);
   const url = separate ? studentUrl : env.SUPABASE_URL?.trim();
   const key = separate ? studentKey : env.SUPABASE_PUBLISHABLE_KEY?.trim();
-  return url && key && supabaseUrl(url) ? { url, key } : null;
+  return url && key && supabaseProjectUrl(url, env) ? { url, key } : null;
 }

@@ -7,9 +7,9 @@ export async function GET(_request: Request, { params }: { params: Promise<{ app
   const { application, document } = await params;
   const missing = () => new Response(null, { status: 404, headers: { "Cache-Control": "private, no-store" } });
   if (!orderUuid.test(application) || !document.endsWith(".pdf") || !orderUuid.test(document.slice(0, -4))) return missing();
-  const admin = await adminSession();
-  const applicant = admin ? null : await applicantSession();
-  const db = staffService();
+  const admin = await adminSession(true);
+  const applicant = admin ? null : await applicantSession(true);
+  const db = applicant?.db ?? staffService();
   if (!db || (!admin && !applicant)) return missing();
   const path = application + "/" + document;
   let query = db.from("vendor_applications").select("documents").eq("id", application);
@@ -19,10 +19,12 @@ export async function GET(_request: Request, { params }: { params: Promise<{ app
   if (!item) return missing();
   const file = await db.storage.from("vendor-onboarding").download(path);
   if (!file.data) return missing();
+  const filename = encodeURIComponent(item.name.toWellFormed()).replace(/['()*]/g, character =>
+    "%" + character.charCodeAt(0).toString(16).toUpperCase());
   return new Response(file.data, {
     headers: {
       "Content-Type": "application/pdf", "Cache-Control": "private, no-store",
-      "Content-Disposition": "attachment; filename*=UTF-8''" + encodeURIComponent(item.name.toWellFormed()).replace(/'/g, "%27"), "X-Content-Type-Options": "nosniff"
+      "Content-Disposition": "attachment; filename*=UTF-8''" + filename, "X-Content-Type-Options": "nosniff"
     }
   });
 }

@@ -18,8 +18,8 @@ function ItemForm({shop, item, options}: {shop:string; item?:CommerceMenuRow; op
         <option value="available">Available</option><option value="sold_out">Sold out</option><option value="archived">Archived</option></select></label>
     </div>
     <label className="field">Description and allergens<textarea name="description" maxLength={500} defaultValue={item?.description} required /></label>
-    <input type="hidden" name="photo" value={item?.photo ?? ""} />
     <label className="field">Item photo (optional, up to 3 MB)<input name="upload" type="file" accept="image/jpeg,image/png,image/webp" /></label>
+    {item?.photo && <label className="row"><input name="remove_photo" type="checkbox" /> Remove current photo</label>}
   </StaffForm>;
 }
 export function VendorMenu({shop, items, options}: {shop:string; items:CommerceMenuRow[]; options:string[]}) {

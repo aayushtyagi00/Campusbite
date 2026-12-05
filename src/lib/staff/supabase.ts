@@ -3,6 +3,7 @@ import "server-only";
 import { createServerClient } from "@supabase/ssr";
 import { createClient, type Session } from "@supabase/supabase-js";
 import { portalOrigin } from "../auth-redirect";
+import { supabaseProjectUrl } from "../deployment-config.mjs";
 import { cookies } from "next/headers";
 import type { StaffDatabase } from "./database";
 
@@ -14,7 +15,7 @@ export const isStaffCookie = (name: string) => name === staffCookieName || name.
 export const staffOrigin = () => portalOrigin("staff");
 
 export function staffSettings() {
-  const url = process.env.SUPABASE_URL?.trim();
+  const url = supabaseProjectUrl(process.env.SUPABASE_URL)?.href;
   const key = process.env.SUPABASE_PUBLISHABLE_KEY?.trim();
   if (!url || !key) return null;
   const local = staffOrigin()?.startsWith("http:") ?? false;

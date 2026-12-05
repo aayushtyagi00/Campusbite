@@ -146,19 +146,10 @@ export async function createVendorShop(_previous: FormState, form: FormData): Pr
   redirect("/admin/access?shop=" + data.id);
 }
 
-export async function saveVendorAccess(_previous: FormState, form: FormData): Promise<FormState> {
-  const session = await adminSession(true);
-  if (!session) return failure("Administrator access is required.");
-  const shop = field(form, "shop_id");
-  const email = emailField(form);
-  const role = field(form, "role");
-  if (!uuid(shop) || !email || !Object.hasOwn(vendorRoles, role)) return failure("Select a shop, enter a valid email, and choose a role.");
-  const { error } = await session.client.rpc("campusbite_grant_vendor_access", {
-    p_shop_id: shop, p_email: email, p_role: role as VendorRole,
-  });
-  if (error) return failure("Access could not be saved. Check that the selected shop still exists.");
-  revalidatePath("/admin/access");
-  return { message: `Access saved. Ask ${email} to sign in at /vendor/sign-in with this email.` };
+export async function saveVendorAccess(previous: FormState, form: FormData): Promise<FormState> {
+  const result = await editTeamMember("admin", "add", previous, form);
+  if (result.error) return result;
+  return { message: `Access saved. Ask ${emailField(form)} to sign in at /vendor/sign-in with this email.` };
 }
 
 async function teamSession(area: StaffArea, shop: string) {
