@@ -142,6 +142,8 @@ svg { flex-shrink: 0; }
 .hero-feature-controls { display: flex; gap: .35rem; }
 .hero-feature-controls button { display: grid; place-items: center; width: 38px; height: 38px; border: 1px solid #ffffff87; border-radius: 50%; background: #19382cbb; color: #fff; }
 .hero-feature-controls button:hover { background: var(--green); }
+.home-disclosure { gap: .5rem; margin-bottom: 1.15rem; }
+.home-disclosure p { max-width: 85ch; }
 #campus-vendors { scroll-margin-top: 5rem; }
 .account-link { padding-block: .4rem; color: var(--green); font-weight: 700; }
 .account-link:hover { text-decoration: underline; text-underline-offset: .2em; }

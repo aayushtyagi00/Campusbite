@@ -12,6 +12,8 @@ import { Quantity } from "./quantity";
 import { CampusReviews } from "./campus-reviews";
 import { HomeGuide } from "./home-guide";
 
+const homePurpose = "CampusBite helps students at Lovely Professional University browse campus cafés and food stalls, choose a pickup window, and track their orders.";
+
 export function StudentPage({ section, id, history, siteKey, catalogUnavailable = false }: {
   section: string; id?: string; history?: StudentOrderHistory; siteKey?: string; catalogUnavailable?: boolean;
 }) {
@@ -53,12 +55,12 @@ function Explore({ section, siteKey, catalogUnavailable }: { section: string; si
         <div className="mobile-hero-copy">
           <span className="hero-chip"><span /> {selectedCourt.name}{selectedCourt.id === defaultFoodCourt ? " Food Court" : ""}{courtVendors.length > 0 && ` · ${courtVendors.length} stalls`}</span>
           <h1>Your break.<br /><em>Made delicious.</em></h1>
-          <p>Order ahead. Pick up fresh between classes.</p>
+          <p>{homePurpose}</p>
         </div>
         <div className="hero-copy">
           <span className="hero-chip"><span /> Campus pickup at LPU</span>
           <h1>Campus food.<br /><em>Less waiting.</em></h1>
-          <p>Order ahead from LPU’s cafés and food stalls, then pick up your meal between classes.</p>
+          <p>{homePurpose}</p>
           <div className="hero-actions"><Link className="button" href="/order-online">Order Online <ArrowRight size={17} /></Link>
             <a className="button secondary" href="#campus-vendors">Explore vendors</a></div>
         </div>
@@ -69,6 +71,11 @@ function Explore({ section, siteKey, catalogUnavailable }: { section: string; si
         <h1>{court ? "Campus Food Courts" : "Order Online"}</h1>
         <p>Choose a café or food vendor to see its menu, then select a pickup time at checkout.</p>
       </section>}
+    {home && <section className="panel panel-pad stack home-disclosure" aria-labelledby="google-sign-in-data">
+      <h2 id="google-sign-in-data">Google Sign-In and your data</h2>
+      <p>If you choose Google Sign-In, Supabase handles sign-in for CampusBite. CampusBite uses your Google account identifier, email address, and basic profile to create or recognize your account. Your CampusBite account lets you access your orders and support requests. You can also sign in with email and password.</p>
+      <p>Read the <Link className="text-link" href="/privacy-policy">Privacy Policy</Link>.</p>
+    </section>}
     {catalogUnavailable && <p className="notice" role="status" id="campus-vendors">Campus menus are temporarily unavailable. Try again shortly.</p>}
     {!catalogUnavailable && data.orderingPaused && <p className="notice" role="status">Campus ordering is paused. You can still browse the menus.</p>}
     {!catalogUnavailable && <div className="explore-layout" id="campus-vendors">
