@@ -71,11 +71,6 @@ function Explore({ section, siteKey, catalogUnavailable }: { section: string; si
         <h1>{court ? "Campus Food Courts" : "Order Online"}</h1>
         <p>Choose a café or food vendor to see its menu, then select a pickup time at checkout.</p>
       </section>}
-    {home && <section className="panel panel-pad stack home-disclosure" aria-labelledby="google-sign-in-data">
-      <h2 id="google-sign-in-data">Google Sign-In and your data</h2>
-      <p>If you choose Google Sign-In, Supabase handles sign-in for CampusBite. CampusBite uses your Google account identifier, email address, and basic profile to create or recognize your account. Your CampusBite account lets you access your orders and support requests. You can also sign in with email and password.</p>
-      <p>Read the <Link className="text-link" href="/privacy-policy">Privacy Policy</Link>.</p>
-    </section>}
     {catalogUnavailable && <p className="notice" role="status" id="campus-vendors">Campus menus are temporarily unavailable. Try again shortly.</p>}
     {!catalogUnavailable && data.orderingPaused && <p className="notice" role="status">Campus ordering is paused. You can still browse the menus.</p>}
     {!catalogUnavailable && <div className="explore-layout" id="campus-vendors">
