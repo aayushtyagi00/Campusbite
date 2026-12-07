@@ -67,9 +67,9 @@ export function LiveStudentAccount({ section, email, profile, returnTo, googleEr
         </fieldset>
         <button className="button" disabled={pending}>Save account settings</button>
       </form>}<button className="button secondary" disabled={pending} onClick={() => void run("sign-out")}>Sign out</button></>
-        : <Link className="button" href="/sign-in">Sign in or register</Link>}
+        : <Link className="button" href="/sign-in" prefetch={false}>Sign in or register</Link>}
       {message && <Notice>{message}</Notice>}
-      <Link href="/orders">My Orders</Link><Link href="/about">About CampusBite</Link>
+      <Link href="/orders" prefetch={false}>My Orders</Link><Link href="/about" prefetch={false}>About CampusBite</Link>
     </section>
   </div>;
   const inputCode = step === "confirm";

@@ -2,15 +2,16 @@
 
 import Link from "next/link";
 import { ArrowRight, ChevronLeft, ChevronRight, Clock3, MapPin, Search, ShoppingBag, Utensils, Zap } from "lucide-react";
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { hoursOn, weekdays, defaultFoodCourt, foodCourts, isOrderable, money, pickupSlots, slotLabel, stallsAtCourt, type Product, type Stall } from "@/lib/campus";
-import { cartItems, previewTime, update, useClock, usePreview, usePreviewReady } from "@/lib/preview";
+import { cartItems, LiveStorefronts, previewTime, update, useClock, usePreview, usePreviewReady } from "@/lib/preview";
 import { Back, Empty, Photo, Status } from "./ui";
 import { Checkout, StudentOrders } from "./student-flow";
 import type { StudentOrderHistory } from "@/lib/student-order-types";
 import { Quantity } from "./quantity";
 import { CampusReviews } from "./campus-reviews";
 import { HomeGuide } from "./home-guide";
+import { NavigationHint } from "./navigation-hint";
 
 const homePurpose = "CampusBite helps students at Lovely Professional University browse campus cafés and food stalls, choose a pickup window, and track their orders.";
 
@@ -19,7 +20,6 @@ export function StudentPage({ section, id, history, siteKey, catalogUnavailable 
 }) {
   switch (section) {
     case "about": return <About />;
-    case "stalls": return <Menu key={id} id={id} />;
     case "products": return <ProductDetail key={id} id={id} />;
     case "bag": return <Checkout />;
     case "checkout": return <Checkout checkout history={history} />;
@@ -54,7 +54,7 @@ function Explore({ section, siteKey, catalogUnavailable }: { section: string; si
       <section className="hero">
         <div className="mobile-hero-copy">
           <span className="hero-chip"><span /> {selectedCourt.name}{selectedCourt.id === defaultFoodCourt ? " Food Court" : ""}{courtVendors.length > 0 && ` · ${courtVendors.length} stalls`}</span>
-          <h1>Your break.<br /><em>Made delicious.</em></h1>
+          <h1>Your break. <em>Made delicious.</em></h1>
           <p>{homePurpose}</p>
         </div>
         <div className="hero-copy">
@@ -151,7 +151,7 @@ function StallCard({ stall, now }: { stall: Stall; now: number }) {
     : undefined;
   const pickupLabel = data.live ? "Estimated pickup from" : "Pickup from";
   const price = menu.length ? Math.min(...menu.map(item => item.price)) : null;
-  return <Link className="stall-card" href={`/stalls/${stall.id}`}>
+  return <Link className="stall-card" href={`/stalls/${stall.id}`} prefetch={false}>
     <div className="stall-image"><Photo name={stall.photo} /><span className="stall-location">{stall.location.split(" · ")[0]}</span>
       <Status tone={firstSlot ? "good" : ""}>{firstSlot ? (data.live ? "Scheduled pickup" : "Pickup available") : "Browse menu"}</Status></div>
     <div className="stall-body">
@@ -160,8 +160,20 @@ function StallCard({ stall, now }: { stall: Stall; now: number }) {
       <div className="pickup-label"><Zap size={17} /> {firstSlot ? `${pickupLabel} ${slotLabel(firstSlot)}` : "See stall hours"} <ArrowRight size={16} className="push" /></div>
       <p className="food-list"><Utensils size={15} /> {menu.slice(0, 2).map(item => item.name).join(", ") || "Menu updates coming soon"}</p>
     </div>
+    <NavigationHint immediate menu />
   </Link>;
 }
+
+export function StallMenu({ stall, products, orderingPaused }: { stall: Stall; products: Product[]; orderingPaused: boolean }) {
+  const catalog = useContext(LiveStorefronts);
+  // Use the server's current menu for this stall and keep cart items from other stalls available.
+  return <LiveStorefronts.Provider value={{
+    ...catalog, orderingPaused,
+    stalls: [stall, ...catalog.stalls.filter(item => item.id !== stall.id)],
+    products: [...products, ...catalog.products.filter(item => item.stall !== stall.id)],
+  }}><Menu key={stall.id} id={stall.id} /></LiveStorefronts.Provider>;
+}
+
 function Menu({ id }: { id?: string }) {
   const data = usePreview();
   const [category, setCategory] = useState("All");

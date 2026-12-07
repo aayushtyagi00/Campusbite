@@ -1,8 +1,8 @@
 import Link from "next/link";
 import { ArrowLeft, CircleAlert, CookingPot, Store } from "lucide-react";
 
-export function Brand() {
-  return <Link href="/" className="brand" aria-label="CampusBite home"><Store size={25} strokeWidth={2.4} /><span>campusbite<span className="brand-dot">.</span></span></Link>;
+export function Brand({ prefetch }: { prefetch?: false }) {
+  return <Link href="/" prefetch={prefetch} className="brand" aria-label="CampusBite home"><Store size={25} strokeWidth={2.4} /><span>campusbite<span className="brand-dot">.</span></span></Link>;
 }
 export function Photo({ name, className = "" }: { name: string; className?: string }) {
   if (!name) return <div className={`photo photo-empty ${className}`} aria-hidden="true"><CookingPot size={28} /></div>;

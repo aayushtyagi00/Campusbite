@@ -1,7 +1,7 @@
 import "server-only";
 
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
-import type { AuthError } from "@supabase/supabase-js";
+import { isAuthRetryableFetchError, type AuthError } from "@supabase/supabase-js";
 import { cookies } from "next/headers";
 import { portalOrigin } from "./auth-redirect";
 import { publicAuthConfigurationProblem, publicAuthProject } from "./deployment-config.mjs";
@@ -65,10 +65,13 @@ export async function studentClient(write = false) {
   });
 }
 
-export async function studentIdentity(write = false) {
+export async function studentIdentity(write = false, { throwOnUnavailable = false } = {}) {
   const client = await studentClient(write);
   if (!client) return null;
   const { data: { user }, error } = await client.auth.getUser();
+  if (throwOnUnavailable && error && (isAuthRetryableFetchError(error) || error.status === 429 || (error.status ?? 0) >= 500)) {
+    throw new Error("Student identity provider is unavailable");
+  }
   if (error || !user?.email || !user.email_confirmed_at || user.is_anonymous) return null;
   return { id: user.id, email: user.email, profile: studentProfile(user.user_metadata) };
 }

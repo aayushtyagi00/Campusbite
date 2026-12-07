@@ -46,45 +46,49 @@ function ProfileMenu({ selectCourt }: { selectCourt: () => void }) {
         <span className="profile-avatar" aria-hidden="true"><UserRound size={19} /></span>
         <div><strong>CampusBite account</strong><small>CampusBite ordering</small></div>
       </div>
-      <Link href="/orders" onClick={close}><ReceiptText size={19} /><span><strong>My orders</strong><small>Track pickup and view order history</small></span><NavigationHint /></Link>
+      <Link href="/orders" prefetch={false} onClick={close}><ReceiptText size={19} /><span><strong>My orders</strong><small>Track pickup and view order history</small></span><NavigationHint /></Link>
       <button type="button" onClick={() => { close(); selectCourt(); }}><MapPin size={19} /><span><strong>Select Food Court</strong><small>Change your campus pickup area</small></span></button>
-      <Link href="/account" onClick={close}><UserRound size={19} /><span><strong>My account</strong><small>Manage your account</small></span><NavigationHint /></Link>
+      <Link href="/account" prefetch={false} onClick={close}><UserRound size={19} /><span><strong>My account</strong><small>Manage your account</small></span><NavigationHint immediate /></Link>
     </div>
   </details>;
 }
 
-export function StudentShell({ children, storefronts }: { children: React.ReactNode; storefronts: { stalls: Stall[]; products: Product[]; courts?: readonly FoodCourt[]; live: boolean; orderingPaused: boolean } }) {
-  return <LiveStorefronts.Provider value={storefronts}><StudentNavigation>{children}</StudentNavigation></LiveStorefronts.Provider>;
+export function StudentShell({ children, courts, storefronts }: {
+  children: React.ReactNode;
+  courts: readonly FoodCourt[];
+  storefronts?: { stalls: Stall[]; products: Product[]; live: boolean; orderingPaused: boolean };
+}) {
+  const navigation = <StudentNavigation courts={courts} hasCatalog={Boolean(storefronts)}>{children}</StudentNavigation>;
+  return storefronts ? <LiveStorefronts.Provider value={{ ...storefronts, courts }}>{navigation}</LiveStorefronts.Provider> : navigation;
 }
 
-function StudentNavigation({ children }: { children: React.ReactNode }) {
+function StudentNavigation({ children, courts, hasCatalog }: { children: React.ReactNode; courts: readonly FoodCourt[]; hasCatalog: boolean }) {
   const path = usePathname();
   const data = usePreview();
   const ready = usePreviewReady();
   const courtDialog = useRef<HTMLDialogElement>(null);
   const courtTrigger = useRef<HTMLButtonElement>(null);
-  const courts=data.courts ?? foodCourts;
   const currentCourt = courts.find(court => court.id === data.foodCourt) ?? foodCourts[0];
   function selectCourt() { courtDialog.current?.showModal(); }
   const items = cartItems(data);
-  const count = items.reduce((sum, item) => sum + item.qty, 0);
+  const count = (hasCatalog ? items : data.cart).reduce((sum, item) => sum + item.qty, 0);
   const total = items.reduce((sum, item) => sum + item.qty * item.price, 0);
   const ordering = /^\/(order-online|court|stalls|products|bag|checkout)(\/|$)/.test(path);
   const active = ordering ? "/order-online" : path;
   const mobileActive = /^\/(account|sign-in|recovery|orders|about)(\/|$)/.test(path) ? "/account" : active;
-  const showBag = count > 0 && (path === "/" || /^\/(order-online|court|stalls|products)(\/|$)/.test(path));
+  const showBag = hasCatalog && count > 0 && (path === "/" || /^\/(order-online|court|stalls|products)(\/|$)/.test(path));
   return <>
     <header className="student-header"><div className="wrap header-inner">
-      <div className="student-brand"><Brand /></div>
+      <div className="student-brand"><Brand prefetch={hasCatalog ? undefined : false} /></div>
       <nav aria-label="Main navigation" className="student-nav"><div className="nav-inner">
-        {navigation.map(({ href, label }) => <Link key={href} prefetch={["/", "/order-online", "/about"].includes(href) ? true : undefined} href={href} aria-current={active === href ? "page" : undefined}>{label}<NavigationHint /></Link>)}
+        {navigation.map(({ href, label }) => <Link key={href} prefetch={hasCatalog} href={href} aria-current={active === href ? "page" : undefined}>{label}<NavigationHint /></Link>)}
       </div></nav>
       <div className="header-actions">
         <button className="header-action court-trigger" ref={courtTrigger} type="button" onClick={selectCourt} aria-haspopup="dialog" aria-label={`Select Food Court, ${currentCourt.name}`} disabled={!ready}>
           <MapPin size={16} /> <span className="court-label"><strong>Select Food Court</strong><small>{currentCourt.id === "unimall" && <span className="mobile-court-prefix">LPU · </span>}{currentCourt.name}</small></span><ChevronDown size={13} />
         </button>
         <ProfileMenu key={path} selectCourt={selectCourt} />
-        <Link href="/bag" className="header-action cart-trigger" aria-label={`Cart, ${count} ${count === 1 ? "item" : "items"}`}><ShoppingBag size={20} /><strong className="cart-label">Cart</strong>{count > 0 && <span className="cart-count">{count}</span>}<NavigationHint /></Link>
+        <Link href="/bag" prefetch={hasCatalog ? undefined : false} className="header-action cart-trigger" aria-label={`Cart, ${count} ${count === 1 ? "item" : "items"}`}><ShoppingBag size={20} /><strong className="cart-label">Cart</strong>{count > 0 && <span className="cart-count">{count}</span>}<NavigationHint /></Link>
       </div>
     </div></header>
     <dialog className="panel dialog court-dialog" ref={courtDialog} aria-labelledby="food-court-title"
@@ -103,14 +107,14 @@ function StudentNavigation({ children }: { children: React.ReactNode }) {
       </ul>
     </dialog>
     <main className={`wrap student-main ${showBag ? "with-bag" : ""}`} id="main">{children}</main>
-    <StudentFooter />
+    <StudentFooter prefetch={hasCatalog ? undefined : false} />
     {showBag && <aside className="bag-float">
       <div><strong>{count} {count === 1 ? "item" : "items"} · {money(total)}</strong><small>{data.stalls.find(stall => stall.id === items[0]?.stall)?.name}</small></div>
       <Link className="button" href="/bag">View bag <ArrowRight size={17} /><NavigationHint /></Link>
     </aside>}
     <nav aria-label="Main navigation" className="mobile-student-nav">
       <div className="wrap mobile-nav-inner">
-        {mobileNavigation.map(({ href, label, icon: Icon }) => <Link key={href} prefetch={["/", "/order-online", "/about"].includes(href) ? true : undefined} href={href} aria-current={mobileActive === href ? "page" : undefined}><Icon size={20} aria-hidden="true" />{label}<NavigationHint /></Link>)}
+        {mobileNavigation.map(({ href, label, icon: Icon }) => <Link key={href} prefetch={hasCatalog && (href === "/account" ? null : true)} href={href} aria-current={mobileActive === href ? "page" : undefined}><Icon size={20} aria-hidden="true" />{label}<NavigationHint immediate={href === "/account"} /></Link>)}
       </div>
     </nav>
   </>;
