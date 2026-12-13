@@ -9,6 +9,17 @@ import { saveStudentProfile, studentAuth } from "@/lib/student-auth-actions";
 import type { StudentProfile } from "@/lib/student-profile";
 import { Back, Notice } from "./ui";
 
+// The shell prefetch warms this client module without fetching a student profile.
+export function AccountLoading() {
+  return <div className="narrow">
+    <h1>Your account</h1>
+    <section className="panel panel-pad stack">
+      <p role="status">Loading account…</p>
+      <div className="student-placeholder account-placeholder" aria-hidden="true" />
+    </section>
+  </div>;
+}
+
 type Operation = Parameters<typeof studentAuth>[0];
 
 export function LiveStudentAccount({ section, email, profile, returnTo, googleError, confirmationError, deviceLogout, siteKey }: {

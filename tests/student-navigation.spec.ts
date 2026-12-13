@@ -229,11 +229,64 @@ function order(id: string, name: string) {
 test.describe("mobile storefront navigation", () => {
   test.use({ baseURL: "http://127.0.0.1:3108" });
 
+  test("the first menu is usable during refresh without warming every stall", async ({ page }) => {
+    const warmed = new Set<string>();
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    let refreshes = 0;
+    await page.route(url => url.pathname.startsWith("/stalls/"), async route => {
+      const request = route.request();
+      if (request.headers()["next-router-prefetch"]) {
+        warmed.add(new URL(request.url()).pathname);
+      } else {
+        refreshes++;
+        await held;
+      }
+      await route.continue();
+    });
+    try {
+      const shell = page.waitForResponse(async response =>
+        new URL(response.url()).pathname === "/stalls/campus-wraps" &&
+        !!response.request().headers()["next-router-prefetch"] &&
+        (await response.text()).includes("PendingMenu"));
+      await page.goto("/");
+      await shell;
+      expect([...warmed]).toEqual(["/stalls/campus-wraps"]);
+      expect(refreshes).toBe(0);
+      await page.getByRole("link", { name: /Campus Wraps/ }).click();
+      await expect(page).toHaveURL(/\/stalls\/campus-wraps$/);
+      await expect.poll(() => refreshes).toBe(1);
+      await expect(page.getByRole("button", { name: "Add Mint Wrap" })).toBeEnabled();
+      await page.getByRole("button", { name: "Wraps", exact: true }).click();
+      await page.getByRole("button", { name: "Add Mint Wrap" }).click();
+      await expect(page.getByRole("link", { name: "Cart, 1 item" })).toBeVisible();
+      const refreshed = page.waitForResponse(response =>
+        new URL(response.url()).pathname === "/stalls/campus-wraps" && !response.request().headers()["next-router-prefetch"]);
+      release();
+      await refreshed;
+      await expect(page.getByRole("button", { name: "Add one Mint Wrap" })).toBeEnabled();
+      await expect(page.getByRole("button", { name: "Wraps", exact: true })).toHaveAttribute("aria-pressed", "true");
+      await page.goBack();
+      await expect(page.getByRole("link", { name: /Campus Wraps/ })).toBeVisible();
+      const tea = page.getByRole("link", { name: /Courtyard Tea/ });
+      await tea.evaluate(card => card.scrollIntoView({ block: "center" }));
+      await expect.poll(() => [...warmed]).toEqual(["/stalls/campus-wraps", "/stalls/courtyard-tea"]);
+      await tea.click();
+      await expect(page.getByRole("button", { name: "Add Ginger Tea" })).toBeEnabled();
+      await expect(page.getByRole("heading", { level: 1, name: "Courtyard Tea" })).toBeVisible();
+    } finally {
+      release();
+    }
+  });
+
   test("a delayed stall link shows feedback and lets the latest tap win", async ({ page, request }) => {
     let releaseStall!: () => void;
     const holdStall = new Promise<void>(resolve => { releaseStall = resolve; });
+    // The browser clock is past catalog expiry, so only a skeleton is safe.
+    await page.clock.setFixedTime(Date.now() + 60_000);
     let requests = 0;
     await page.route(/\/stalls\/campus-wraps(?:\?|$)/, async route => {
+      if (route.request().headers()["next-router-prefetch"]) return route.continue();
       requests++;
       await holdStall;
       await route.continue();

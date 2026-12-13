@@ -713,7 +713,8 @@ test("a manual shop requires a verified application before it can publish and op
       await expect(page.getByText("Campus ordering is paused.", { exact: false })).toHaveCount(0);
     }
     await page.goto("/stalls/campus-dosa");
-    await expect(page.getByRole("heading", { name: "Something went wrong" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "This page could not load" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Choose a vendor" })).toBeVisible();
     catalogDown = false;
     await page.getByRole("button", { name: "Try again" }).click();
     await expect(page.getByRole("heading", { name: "Campus Dosa" })).toBeVisible();

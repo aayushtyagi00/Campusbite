@@ -1,10 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowRight, ChevronLeft, ChevronRight, Clock3, MapPin, Search, ShoppingBag, Utensils, Zap } from "lucide-react";
-import { useContext, useState } from "react";
-import { hoursOn, weekdays, defaultFoodCourt, foodCourts, isOrderable, money, pickupSlots, slotLabel, stallsAtCourt, type Product, type Stall } from "@/lib/campus";
-import { cartItems, LiveStorefronts, previewTime, update, useClock, usePreview, usePreviewReady } from "@/lib/preview";
+import { ArrowRight, ChevronLeft, ChevronRight, MapPin, Search, Utensils, Zap } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { defaultFoodCourt, foodCourts, money, pickupSlots, slotLabel, stallsAtCourt, type Product, type Stall } from "@/lib/campus";
+import { previewTime, update, useClock, usePreview, usePreviewReady } from "@/lib/preview";
 import { Back, Empty, Photo, Status } from "./ui";
 import { Checkout, StudentOrders } from "./student-flow";
 import type { StudentOrderHistory } from "@/lib/student-order-types";
@@ -83,7 +83,7 @@ function Explore({ section, siteKey, catalogUnavailable }: { section: string; si
       </div>
       <div className="explore-results">
         <div className="section-head"><div><h2>{home ? "Campus cafés & food vendors" : "Choose a vendor"} <span>({vendors.length})</span></h2><p>{home ? `Browse pickup options at ${selectedCourt.name}.` : "Select a vendor to view its menu."}</p></div></div>
-        <div className="stall-grid">{vendors.map(stall => <StallCard key={stall.id} stall={stall} now={now} />)}</div>
+        <StallGrid key={selectedCourt.id} vendors={vendors} first={courtVendors[0]?.id} now={now} />
         {!courtVendors.length ? <Empty title="No vendors listed at this food court yet">
           {otherCourts.length > 0 && <>
             <p>Choose another food court to browse available vendors.</p>
@@ -142,7 +142,32 @@ function About() {
     </section>
   </article>;
 }
-function StallCard({ stall, now }: { stall: Stall; now: number }) {
+function StallGrid({ vendors, first, now }: { vendors: Stall[]; first?: string; now: number }) {
+  const grid = useRef<HTMLDivElement>(null);
+  const [target, setTarget] = useState(first);
+  useEffect(() => {
+    // Keep one public shell eligible. Wait for scrolling to settle before switching
+    // so a quick swipe through the directory doesn't request every stall.
+    let timer: ReturnType<typeof setTimeout>;
+    function afterScroll() {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const card = document.elementFromPoint(window.innerWidth / 2, window.innerHeight / 2)?.closest<HTMLElement>(".stall-card");
+        if (card && grid.current?.contains(card)) setTarget(card.dataset.stall);
+      }, 160);
+    }
+    window.addEventListener("scroll", afterScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", afterScroll);
+      clearTimeout(timer);
+    };
+  }, []);
+  return <div className="stall-grid" ref={grid}>
+    {vendors.map(stall => <StallCard key={stall.id} warm={stall.id === target} stall={stall} now={now} />)}
+  </div>;
+}
+
+function StallCard({ stall, now, warm }: { stall: Stall; now: number; warm: boolean }) {
   const data = usePreview();
   const menu = data.products.filter(item => item.stall === stall.id && !item.archived && !item.soldOut);
   const fastest = menu.reduce<Product | undefined>((item, candidate) => !item || candidate.prep < item.prep ? candidate : item, undefined);
@@ -151,7 +176,7 @@ function StallCard({ stall, now }: { stall: Stall; now: number }) {
     : undefined;
   const pickupLabel = data.live ? "Estimated pickup from" : "Pickup from";
   const price = menu.length ? Math.min(...menu.map(item => item.price)) : null;
-  return <Link className="stall-card" href={`/stalls/${stall.id}`} prefetch={false}>
+  return <Link className="stall-card" data-stall={stall.id} href={`/stalls/${stall.id}`} prefetch={warm ? null : false}>
     <div className="stall-image"><Photo name={stall.photo} /><span className="stall-location">{stall.location.split(" · ")[0]}</span>
       <Status tone={firstSlot ? "good" : ""}>{firstSlot ? (data.live ? "Scheduled pickup" : "Pickup available") : "Browse menu"}</Status></div>
     <div className="stall-body">
@@ -162,75 +187,6 @@ function StallCard({ stall, now }: { stall: Stall; now: number }) {
     </div>
     <NavigationHint immediate menu />
   </Link>;
-}
-
-export function StallMenu({ stall, products, orderingPaused }: { stall: Stall; products: Product[]; orderingPaused: boolean }) {
-  const catalog = useContext(LiveStorefronts);
-  // Use the server's current menu for this stall and keep cart items from other stalls available.
-  return <LiveStorefronts.Provider value={{
-    ...catalog, orderingPaused,
-    stalls: [stall, ...catalog.stalls.filter(item => item.id !== stall.id)],
-    products: [...products, ...catalog.products.filter(item => item.stall !== stall.id)],
-  }}><Menu key={stall.id} id={stall.id} /></LiveStorefronts.Provider>;
-}
-
-function Menu({ id }: { id?: string }) {
-  const data = usePreview();
-  const [category, setCategory] = useState("All");
-  const stall = data.stalls.find(item => item.id === id && item.approval === "Approved");
-  if (!stall) return <Empty title="Stall unavailable"><Link className="button" href="/order-online">Choose another vendor</Link></Empty>;
-  const menu = data.products.filter(item => item.stall === stall.id && !item.archived);
-  const groups = [...new Set(menu.map(item => item.category))].sort();
-  const selectedCategory = groups.includes(category) ? category : "All";
-  return <>
-    <Back href="/order-online">Choose a vendor</Back>
-    <section className="menu-intro panel">
-      <Photo name={stall.photo} />
-      <div><p className="eyebrow">{stall.cuisine}</p><h1>{stall.name}</h1>
-        <p className="row"><MapPin size={18} />{stall.location}</p>
-        {Object.keys(stall.weeklyHours ?? {}).length ? <details><summary className="text-link">Weekly hours (IST)</summary>
-          <dl className="vendor-facts">{weekdays.map(day=>{
-            const hours = hoursOn(day,{opens:stall.opening,closes:stall.closing},stall.weeklyHours);
-            return <div key={day}><dt>{day}</dt><dd>{hours ? hours.opens+"–"+hours.closes+(hours.closes<hours.opens?" (next day)":"") : "Closed"}</dd></div>;
-          })}</dl></details> : <p className="row"><Clock3 size={18} />{stall.opening}–{stall.closing} IST{stall.closing<stall.opening?" (next day)":""}</p>}
-        <Status tone={isOrderable(stall) && !data.orderingPaused ? "good" : "warn"}>{isOrderable(stall) && !data.orderingPaused ? "Scheduled pickup" : "Ordering paused"}</Status>
-      </div>
-    </section>
-    <div className="menu-layout">
-      <div className="menu-content">
-        <div className="chips space-y-section">{["All", ...groups].map(item => <button key={item} aria-pressed={selectedCategory === item} onClick={() => setCategory(item)}>{item}</button>)}</div>
-        {!groups.length && <Empty title="Menu is being updated" />}
-        {groups.filter(item => selectedCategory === "All" || item === selectedCategory).map(item => <section className="menu-group" key={item}>
-          <h2>{item}</h2><div className="menu-grid">
-            {menu.filter(product => product.category === item).map(product => <article className="panel product-card" key={product.id}>
-              <Link href={`/products/${product.id}`} tabIndex={-1} aria-hidden="true"><Photo name={product.photo} /></Link>
-              <div className="product-copy"><Link href={`/products/${product.id}`}><h3>{product.name}</h3></Link>
-                <small>{product.diet}</small><p>{product.description}</p>
-                <div className="row between"><strong>{money(product.price)}</strong><Quantity product={product} /></div>
-              </div>
-            </article>)}
-          </div>
-        </section>)}
-      </div>
-      <MenuBag />
-    </div>
-  </>;
-}
-
-function MenuBag() {
-  const data = usePreview();
-  const items = cartItems(data);
-  const stall = data.stalls.find(item => item.id === items[0]?.stall);
-  const subtotal = items.reduce((sum, item) => sum + item.price * item.qty, 0);
-  return <aside className="menu-bag panel panel-pad stack" aria-label="Bag summary">
-    <h2 className="row"><ShoppingBag size={20} /> Your bag</h2>
-    {items.length ? <>
-      <p>{stall?.name}</p>
-      <ul className="stack">{items.map(item => <li className="row between" key={item.id}><span>{item.qty} × {item.name}</span><strong>{money(item.price * item.qty)}</strong></li>)}</ul>
-      <div className="row between total"><span>Subtotal</span><strong>{money(subtotal)}</strong></div>
-      <Link className="button full" href="/bag">View bag <ArrowRight size={17} /></Link>
-    </> : <p>Add a dish from the menu to start a pickup order.</p>}
-  </aside>;
 }
 
 function ProductDetail({ id }: { id?: string }) {

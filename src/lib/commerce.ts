@@ -1,5 +1,6 @@
 import "server-only";
 
+import { createHash } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { unstable_cache } from "next/cache";
 import { cache } from "react";
@@ -23,6 +24,7 @@ export function catalogProduct({ stall_slug, sold_out, stock_remaining, ...item 
   return { ...item, stall: stall_slug, soldOut: sold_out || stock_remaining === 0 };
 }
 
+const catalogLifetimeSeconds = 30;
 const activeStorefronts = unstable_cache(async (_project: string) => {
   const db = commerceDb();
   const columns = [
@@ -58,11 +60,17 @@ const activeStorefronts = unstable_cache(async (_project: string) => {
     foodCourt: row.court as FoodCourtId, capacity: row.capacity, closedDates: row.closed_dates, basketLimit: row.basket_limit, paused: !row.enabled || row.vendor_paused, approval: "Approved",
   }));
   const published = new Set(stalls.map(stall => stall.id));
-  return {
+  const catalog = {
     stalls, products: (menu.data as CommerceMenuRow[]).filter(item => published.has(item.stall_slug)).map(catalogProduct),
     orderingPaused: control.data?.paused,
   };
-}, ["campusbite-storefronts"], { tags: ["campusbite-storefronts"], revalidate: 30 });
+  // Revalidation may advance the expiry without changing any public menu data.
+  return {
+    ...catalog,
+    menuVersion: createHash("sha256").update(JSON.stringify(catalog)).digest("base64url"),
+    menuExpiresAt: Date.now() + catalogLifetimeSeconds * 1000,
+  };
+}, ["campusbite-storefronts"], { tags: ["campusbite-storefronts"], revalidate: catalogLifetimeSeconds });
 
 const loadCourts=unstable_cache(async (_project:string):Promise<readonly FoodCourt[]>=>{
   const {data,error}=await commerceDb().from("food_courts").select("id,name").order("position").order("name");
@@ -77,13 +85,13 @@ export const liveStorefronts = cache(async () => {
   const project = process.env.SUPABASE_URL?.trim();
   const live = liveCommerce();
   if (!live && !project && !process.env.SUPABASE_SECRET_KEY?.trim()) {
-    return { products: [], stalls: [], orderingPaused: false, catalogUnavailable: false };
+    return { products: [], stalls: [], menuVersion: "", menuExpiresAt: 0, orderingPaused: false, catalogUnavailable: false };
   }
   try {
     const storefronts = await activeStorefronts(project ?? "");
     return { ...storefronts, orderingPaused: storefronts.orderingPaused ?? live, catalogUnavailable: false };
   } catch {
-    return { products: [], stalls: [], orderingPaused: live, catalogUnavailable: true };
+    return { products: [], stalls: [], menuVersion: "", menuExpiresAt: 0, orderingPaused: live, catalogUnavailable: true };
   }
 });
 

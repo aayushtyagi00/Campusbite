@@ -1,6 +1,6 @@
 import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
-import { StallMenu, StudentPage } from "@/components/student";
+import { StudentPage } from "@/components/student";
 import { StudentHelp } from "@/components/student-help";
 import { studentSettings } from "@/lib/student-auth";
 import { StudentRecovery } from "@/components/student-recovery";
@@ -11,18 +11,9 @@ import { LiveStudentAccount } from "@/components/live-student-account";
 
 const routes = new Set(["court", "order-online", "about", "bag", "checkout", "sign-in", "recovery", "orders"]);
 const helpRoutes = ["support", "privacy-policy", "terms-of-service", "pickup-refunds"] as const;
-const detail = new Set(["stalls", "products"]);
 
 async function StudentOrderPage({ section }: { section: "orders" | "checkout" }) {
   return <StudentPage section={section} history={await liveOrderHistory(section === "orders")} />;
-}
-
-async function renderStall(id: string) {
-  const catalog = await liveStorefronts();
-  if (catalog.catalogUnavailable) throw new Error("Catalog could not be loaded");
-  const stall = catalog.stalls.find(item => item.id === id);
-  if (!stall) notFound();
-  return <StallMenu stall={stall} products={catalog.products.filter(item => item.stall === id)} orderingPaused={catalog.orderingPaused} />;
 }
 
 export default async function Page({ params, searchParams }: {
@@ -39,8 +30,7 @@ export default async function Page({ params, searchParams }: {
     return <StudentRecovery key={screen[1] ?? "recovery"} linkAttempt={screen[1]} grantAttempt={(await recoveryGrant())?.attempt}
       siteKey={siteKey} />;
   }
-  if (screen.length > 2 || (screen.length === 1 && !routes.has(screen[0])) || (screen.length === 2 && !detail.has(screen[0]))) notFound();
-  if (screen.length === 2 && screen[0] === "stalls") return renderStall(screen[1]);
+  if (screen.length > 2 || (screen.length === 1 && !routes.has(screen[0])) || (screen.length === 2 && screen[0] !== "products")) notFound();
   if (screen.length === 2 && screen[0] === "products") {
     const catalog = await liveStorefronts();
     if (catalog.catalogUnavailable) throw new Error("Catalog could not be loaded");

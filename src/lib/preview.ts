@@ -13,6 +13,7 @@ type Preview = {
   foodCourt: FoodCourtId;
   courts?: readonly FoodCourt[];
   live?: boolean;
+  menuVersion?: string;
 };
 const key = "campusbite.preview.v1";
 const empty: Preview = {
@@ -75,7 +76,7 @@ function subscribe(listener: () => void) {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }
-export const LiveStorefronts = createContext<Pick<Preview, "stalls" | "products" | "live" | "courts" | "orderingPaused">>({
+export const LiveStorefronts = createContext<Pick<Preview, "stalls" | "products" | "live" | "courts" | "orderingPaused" | "menuVersion">>({
   stalls: [], products: [], live: false, orderingPaused: false,
 });
 export function usePreview() {

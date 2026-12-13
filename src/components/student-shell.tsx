@@ -56,7 +56,7 @@ function ProfileMenu({ selectCourt }: { selectCourt: () => void }) {
 export function StudentShell({ children, courts, storefronts }: {
   children: React.ReactNode;
   courts: readonly FoodCourt[];
-  storefronts?: { stalls: Stall[]; products: Product[]; live: boolean; orderingPaused: boolean };
+  storefronts?: { stalls: Stall[]; products: Product[]; menuVersion: string; live: boolean; orderingPaused: boolean };
 }) {
   const navigation = <StudentNavigation courts={courts} hasCatalog={Boolean(storefronts)}>{children}</StudentNavigation>;
   return storefronts ? <LiveStorefronts.Provider value={{ ...storefronts, courts }}>{navigation}</LiveStorefronts.Provider> : navigation;
