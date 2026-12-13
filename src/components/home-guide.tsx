@@ -25,7 +25,7 @@ export function HomeGuide({ court, vendors, products }: { court: string; vendors
       <ul className="home-menu-grid">
         {featured.map(({ stall, item }) => <li key={item.id}>
           <Link href={`/products/${item.id}`} className="panel home-dish">
-            <div className="home-dish-photo"><Photo name={item.photo} /></div>
+            <div className="home-dish-photo"><Photo name={item.photo} lazy /></div>
             <div className="home-dish-copy">
               <p className="row"><MapPin size={14} />{stall.name}</p>
               <h3>{item.name}</h3>
@@ -41,7 +41,7 @@ export function HomeGuide({ court, vendors, products }: { court: string; vendors
         <p>Plan your food break around your class schedule.</p>
         <div className="row wrap-row">
           <Link className="button" href="/order-online">Start an order <ArrowRight size={17} /></Link>
-          <Link className="button secondary" href="/orders">Track an order</Link>
+          <Link className="button secondary" href="/orders" prefetch={false}>Track an order</Link>
         </div>
       </div>
       <ol className="pickup-steps">

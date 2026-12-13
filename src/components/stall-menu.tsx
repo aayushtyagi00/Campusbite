@@ -78,7 +78,7 @@ function Menu({ id }: { id?: string }) {
         {groups.filter(item => selectedCategory === "All" || item === selectedCategory).map(item => <section className="menu-group" key={item}>
           <h2>{item}</h2><div className="menu-grid">
             {menu.filter(product => product.category === item).map(product => <article className="panel product-card" key={product.id}>
-              <Link href={`/products/${product.id}`} tabIndex={-1} aria-hidden="true"><Photo name={product.photo} /></Link>
+              <Link href={`/products/${product.id}`} tabIndex={-1} aria-hidden="true"><Photo name={product.photo} lazy /></Link>
               <div className="product-copy"><Link href={`/products/${product.id}`}><h3>{product.name}</h3></Link>
                 <small>{product.diet}</small><p>{product.description}</p>
                 <div className="row between"><strong>{money(product.price)}</strong><Quantity product={product} /></div>

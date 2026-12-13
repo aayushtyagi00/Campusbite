@@ -4,20 +4,70 @@ import { Challenge } from "./challenge";
 
 import Link from "next/link";
 import { unstable_rethrow } from "next/navigation";
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
+import { flushSync } from "react-dom";
 import { saveStudentProfile, studentAuth } from "@/lib/student-auth-actions";
 import type { StudentProfile } from "@/lib/student-profile";
+import { useAccountVisit } from "./account-visit";
 import { Back, Notice } from "./ui";
 
-// The shell prefetch warms this client module without fetching a student profile.
-export function AccountLoading() {
-  return <div className="narrow">
-    <h1>Your account</h1>
-    <section className="panel panel-pad stack">
-      <p role="status">Loading account…</p>
-      <div className="student-placeholder account-placeholder" aria-hidden="true" />
-    </section>
-  </div>;
+type Account = { email: string; profile: StudentProfile };
+type AccountState = Account | "loading" | "guest" | "error";
+
+export function AccountDetails() {
+  const visit = useAccountVisit();
+  const [state, setState] = useState<AccountState>("loading");
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let pending: AbortController | undefined;
+    async function check() {
+      pending?.abort();
+      const request = visit.take();
+      pending = request.controller;
+      const { signal } = pending;
+      try {
+        const response = await request.response;
+        if (!response?.ok) throw new Error("Account unavailable");
+        const result: AccountState = response.status === 204 ? "guest" : await response.json();
+        if (!signal.aborted) setState(result);
+      } catch {
+        if (!signal.aborted) setState("error");
+      }
+    }
+    // Another tab can sign out or change students. Clear the form before
+    // the browser freezes this document, then verify again on return.
+    function hide() {
+      pending?.abort();
+      pending = undefined;
+      flushSync(() => setState("loading"));
+    }
+    function restore() {
+      if (!document.hidden && !pending) void check();
+    }
+    function visibility() {
+      if (document.hidden) hide();
+      else restore();
+    }
+    restore();
+    document.addEventListener("visibilitychange", visibility);
+    window.addEventListener("pagehide", hide);
+    window.addEventListener("pageshow", restore);
+    return () => {
+      pending?.abort();
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("pagehide", hide);
+      window.removeEventListener("pageshow", restore);
+    };
+  }, [attempt, visit]);
+
+  if (state === "loading") return <p role="status">Loading account…</p>;
+  if (state === "error") return <>
+    <p role="alert">CampusBite could not check your session. Try again to load your account.</p>
+    <button className="button" onClick={() => { setState("loading"); setAttempt(value => value + 1); }}>Try again</button>
+  </>;
+  if (state === "guest") return <Link className="button" href="/sign-in" prefetch={false}>Sign in or register</Link>;
+  return <LiveStudentAccount key={state.email} section="account" email={state.email} profile={state.profile} />;
 }
 
 type Operation = Parameters<typeof studentAuth>[0];
@@ -59,30 +109,27 @@ export function LiveStudentAccount({ section, email, profile, returnTo, googleEr
     event.preventDefault();
     void run(step, new FormData(event.currentTarget));
   }
-  if (section === "account") return <div className="narrow">
+  if (section === "account") return <>
     {email && <PushControl audience="student" />}
-    <h1>Your account</h1>
-    <section className="panel panel-pad stack">
-      {email ? <><p>{email}</p>{profile && <form className="stack" onSubmit={async event => {
-        event.preventDefault();
-        const form = new FormData(event.currentTarget);
-        setPending(true);
-        try { const result = await saveStudentProfile(form); setMessage(result.error ?? "Account settings saved."); }
-        catch { setMessage("Could not save account settings. Please try again."); }
-        finally { setPending(false); }
-      }}>
-        <label className="field">Display name<input name="name" autoComplete="name" defaultValue={profile.name} maxLength={80} required /></label>
-        <fieldset className="stack"><legend>Notification preferences</legend><p>Show alerts while My Orders is open.</p>
-          <label><input name="orderAlerts" type="checkbox" defaultChecked={profile.orderAlerts} /> Order and pickup updates</label>
-          <label><input name="refundAlerts" type="checkbox" defaultChecked={profile.refundAlerts} /> Refund updates</label>
-        </fieldset>
-        <button className="button" disabled={pending}>Save account settings</button>
-      </form>}<button className="button secondary" disabled={pending} onClick={() => void run("sign-out")}>Sign out</button></>
-        : <Link className="button" href="/sign-in" prefetch={false}>Sign in or register</Link>}
-      {message && <Notice>{message}</Notice>}
-      <Link href="/orders" prefetch={false}>My Orders</Link><Link href="/about" prefetch={false}>About CampusBite</Link>
-    </section>
-  </div>;
+    <p>{email}</p>
+    {profile && <form className="stack" onSubmit={async event => {
+      event.preventDefault();
+      const form = new FormData(event.currentTarget);
+      setPending(true);
+      try { const result = await saveStudentProfile(form); setMessage(result.error ?? "Account settings saved."); }
+      catch { setMessage("Could not save account settings. Please try again."); }
+      finally { setPending(false); }
+    }}>
+      <label className="field">Display name<input name="name" autoComplete="name" defaultValue={profile.name} maxLength={80} required /></label>
+      <fieldset className="stack"><legend>Notification preferences</legend><p>Show alerts while My Orders is open.</p>
+        <label><input name="orderAlerts" type="checkbox" defaultChecked={profile.orderAlerts} /> Order and pickup updates</label>
+        <label><input name="refundAlerts" type="checkbox" defaultChecked={profile.refundAlerts} /> Refund updates</label>
+      </fieldset>
+      <button className="button" disabled={pending}>Save account settings</button>
+    </form>}
+    <button className="button secondary" disabled={pending} onClick={() => void run("sign-out")}>Sign out</button>
+    {message && <Notice>{message}</Notice>}
+  </>;
   const inputCode = step === "confirm";
   const password = step === "sign-in" || step === "sign-up";
   const titles = { "sign-in": "Sign in to CampusBite", "sign-up": "Create your account", confirm: "Confirm your email" } as const;

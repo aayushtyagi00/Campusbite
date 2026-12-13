@@ -1,17 +1,24 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { ArrowRight, ChevronLeft, ChevronRight, MapPin, Search, Utensils, Zap } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { defaultFoodCourt, foodCourts, money, pickupSlots, slotLabel, stallsAtCourt, type Product, type Stall } from "@/lib/campus";
 import { previewTime, update, useClock, usePreview, usePreviewReady } from "@/lib/preview";
 import { Back, Empty, Photo, Status } from "./ui";
-import { Checkout, StudentOrders } from "./student-flow";
 import type { StudentOrderHistory } from "@/lib/student-order-types";
 import { Quantity } from "./quantity";
 import { CampusReviews } from "./campus-reviews";
 import { HomeGuide } from "./home-guide";
 import { NavigationHint } from "./navigation-hint";
+
+const Checkout = dynamic(() => import("./student-flow").then(module => module.Checkout), {
+  loading: () => <p role="status">Loading your bag…</p>,
+});
+const StudentOrders = dynamic(() => import("./student-flow").then(module => module.StudentOrders), {
+  loading: () => <p role="status">Loading your orders…</p>,
+});
 
 const homePurpose = "CampusBite helps students at Lovely Professional University browse campus cafés and food stalls, choose a pickup window, and track their orders.";
 
@@ -31,7 +38,6 @@ export function StudentPage({ section, id, history, siteKey, catalogUnavailable 
 function Explore({ section, siteKey, catalogUnavailable }: { section: string; siteKey?: string; catalogUnavailable: boolean }) {
   const data = usePreview();
   const ready = usePreviewReady();
-  const now = previewTime(data, useClock());
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("All");
   const home = section === "home";
@@ -40,11 +46,22 @@ function Explore({ section, siteKey, catalogUnavailable }: { section: string; si
   const selectedCourt = courts.find(item => item.id === data.foodCourt) ?? foodCourts[0];
   const courtVendors = stallsAtCourt(data.stalls, selectedCourt.id);
   const otherCourts = courtVendors.length ? [] : courts.filter(court => court.id !== selectedCourt.id && stallsAtCourt(data.stalls, court.id).length);
-  const availableCategories = [...new Set(data.products.filter(item => !item.archived && courtVendors.some(shop=>shop.id===item.stall)).map(item=>item.category))].sort();
+  const menus = useMemo(() => {
+    const grouped = new Map<string, Product[]>();
+    for (const product of data.products) {
+      if (product.archived) continue;
+      const menu = grouped.get(product.stall);
+      if (menu) menu.push(product);
+      else grouped.set(product.stall, [product]);
+    }
+    return grouped;
+  }, [data.products]);
+  const availableCategories = [...new Set(courtVendors.flatMap(stall =>
+    (menus.get(stall.id) ?? []).map(item => item.category)))].sort();
   const selectedCategory = availableCategories.includes(category) ? category : "All";
   const needle = query.trim().toLowerCase();
   const vendors = courtVendors.filter(stall => {
-    const menu = data.products.filter(item => item.stall === stall.id && !item.archived);
+    const menu = menus.get(stall.id) ?? [];
     const matchesStall = `${stall.name} ${stall.cuisine} ${stall.location}`.toLowerCase().includes(needle);
     return menu.some(item => (selectedCategory === "All" || item.category === selectedCategory) && (matchesStall || item.name.toLowerCase().includes(needle)))
       || (selectedCategory === "All" && matchesStall);
@@ -83,7 +100,7 @@ function Explore({ section, siteKey, catalogUnavailable }: { section: string; si
       </div>
       <div className="explore-results">
         <div className="section-head"><div><h2>{home ? "Campus cafés & food vendors" : "Choose a vendor"} <span>({vendors.length})</span></h2><p>{home ? `Browse pickup options at ${selectedCourt.name}.` : "Select a vendor to view its menu."}</p></div></div>
-        <StallGrid key={selectedCourt.id} vendors={vendors} first={courtVendors[0]?.id} now={now} />
+        <StallGrid key={selectedCourt.id} vendors={vendors} first={courtVendors[0]?.id} menus={menus} />
         {!courtVendors.length ? <Empty title="No vendors listed at this food court yet">
           {otherCourts.length > 0 && <>
             <p>Choose another food court to browse available vendors.</p>
@@ -107,7 +124,7 @@ function VendorSlider({ vendors, court }: { vendors: Stall[]; court: string }) {
   const active = vendors[position % vendors.length];
   const move = (step: number) => setPosition(current => (current + vendors.length + step) % vendors.length);
   return <section className="hero-feature" aria-label="Featured campus vendors">
-    <Photo name={active.photo} key={active.id} />
+    <Photo name={active.photo} key={active.id} lazy />
     <div className="hero-feature-caption">
       <div aria-live="polite">
         <p className="row"><MapPin size={15} />{court}</p>
@@ -142,7 +159,11 @@ function About() {
     </section>
   </article>;
 }
-function StallGrid({ vendors, first, now }: { vendors: Stall[]; first?: string; now: number }) {
+function StallGrid({ vendors, first, menus }: {
+  vendors: Stall[]; first?: string; menus: Map<string, Product[]>;
+}) {
+  // Only pickup estimates need the clock. Keep search, reviews and the hero out of the tick.
+  const now = previewTime(usePreview(), useClock());
   const grid = useRef<HTMLDivElement>(null);
   const [target, setTarget] = useState(first);
   useEffect(() => {
@@ -163,13 +184,13 @@ function StallGrid({ vendors, first, now }: { vendors: Stall[]; first?: string; 
     };
   }, []);
   return <div className="stall-grid" ref={grid}>
-    {vendors.map(stall => <StallCard key={stall.id} warm={stall.id === target} stall={stall} now={now} />)}
+    {vendors.map(stall => <StallCard key={stall.id} warm={stall.id === target} stall={stall} now={now} products={menus.get(stall.id) ?? []} />)}
   </div>;
 }
 
-function StallCard({ stall, now, warm }: { stall: Stall; now: number; warm: boolean }) {
+function StallCard({ stall, now, warm, products }: { stall: Stall; now: number; warm: boolean; products: Product[] }) {
   const data = usePreview();
-  const menu = data.products.filter(item => item.stall === stall.id && !item.archived && !item.soldOut);
+  const menu = products.filter(item => !item.soldOut);
   const fastest = menu.reduce<Product | undefined>((item, candidate) => !item || candidate.prep < item.prep ? candidate : item, undefined);
   const firstSlot = now && fastest && !data.orderingPaused
     ? pickupSlots(stall, [{ prep: fastest.prep, qty: 1 }], data.live ? [] : data.orders, now)[0]

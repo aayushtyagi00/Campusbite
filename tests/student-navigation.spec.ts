@@ -16,7 +16,7 @@ const currentOrderName = "Second student's fixture order";
 
 test.use({ baseURL: origin });
 
-test("mobile Account streams safely and history respects a same-browser session switch", async ({ page, context }) => {
+test("mobile Account opens safely and history respects a same-browser session switch", async ({ page, context }) => {
   let releaseIdentity!: () => void;
   const heldIdentity = new Promise<void>(resolve => { releaseIdentity = resolve; });
   let holdFirstIdentity = false;
@@ -108,6 +108,9 @@ test("mobile Account streams safely and history respects a same-browser session 
     await account.click();
     await expect.poll(() => identityReads).toBeGreaterThan(0);
     await expect(loading).toBeVisible();
+    await expect(page.getByRole("link", { name: "My Orders" })).toHaveAttribute("href", "/orders");
+    await expect(page.getByRole("link", { name: "About CampusBite" })).toHaveAttribute("href", "/about");
+    expect(orderOwners).toEqual([]);
     await expect(guestPrompt).toHaveCount(0);
     await expect(firstEmail).toHaveCount(0);
     releaseIdentity();
@@ -167,6 +170,9 @@ test("mobile Account streams safely and history respects a same-browser session 
     await page.goForward();
     await expect(page).toHaveURL(origin + "/sign-in");
 
+    const guestResponse = await page.request.get("/account/profile");
+    expect(guestResponse.status()).toBe(204);
+    expect(guestResponse.headers()["cache-control"]).toMatch(/private.*no-store/);
     const guestHeaders: Record<string, string>[] = [{}, { RSC: "1", "Next-Router-Prefetch": "1" }];
     for (const path of ["/account", "/orders"]) {
       for (const headers of guestHeaders) {
@@ -192,7 +198,25 @@ test("mobile Account streams safely and history respects a same-browser session 
     await page.goForward();
     await expect(page.getByText(currentOrderName, { exact: true })).toBeVisible();
 
-    for (const [path, ownData] of [["/account", second.email], ["/orders", currentOrderName]]) {
+    // Even a fully prefetched Account page must contain no personalized fields.
+    const beforeShell = identityReads;
+    for (const headers of guestHeaders) {
+      const shell = await page.request.get("/account", { headers });
+      expect(shell.headers()["cache-control"]).toMatch(/private.*no-store/);
+      const text = await shell.text();
+      for (const marker of [...previousMarkers, second.email, second.user_metadata.campusbite_name, second.id, currentOrderName]) {
+        expect(text).not.toContain(marker);
+      }
+    }
+    expect(identityReads).toBe(beforeShell);
+    const details = await page.request.get("/account/profile");
+    expect(details.headers()["cache-control"]).toMatch(/private.*no-store/);
+    expect(details.headers()["cross-origin-resource-policy"]).toBe("same-origin");
+    expect(await details.json()).toEqual({
+      email: second.email,
+      profile: { name: second.user_metadata.campusbite_name, orderAlerts: true, refundAlerts: true },
+    });
+    for (const [path, ownData] of [["/account/profile", second.email], ["/orders", currentOrderName]]) {
       const response = await page.request.get(path, { headers: { RSC: "1" } });
       expect(response.ok()).toBe(true);
       expect(response.headers()["cache-control"]).toMatch(/private.*no-store|no-store.*private/i);
@@ -208,11 +232,46 @@ test("mobile Account streams safely and history respects a same-browser session 
       return all.flat().map(request => new URL(request.url).pathname);
     });
     expect(cachedPaths).toContain("/offline.html");
-    expect(cachedPaths.filter(path => path === "/account" || path === "/orders")).toEqual([]);
+    expect(cachedPaths.filter(path => path.startsWith("/account") || path === "/orders")).toEqual([]);
     expect(leaked).toEqual([]);
   } finally {
     releaseIdentity();
     await new Promise<void>(resolve => provider.close(() => resolve()));
+  }
+});
+
+test("a slow Account response cannot replace the next visit, including Back", async ({ page }) => {
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  let reads = 0;
+  await page.route("**/account/profile", async route => {
+    const user = ++reads === 1 ? first : second;
+    if (user === first) await hold;
+    await route.fulfill({ json: { email: user.email, profile: { name: user.user_metadata.campusbite_name } } });
+  });
+  try {
+    await page.goto("/");
+    const account = page.getByRole("link", { name: "Account", exact: true });
+    await expect(page.getByRole("button", { name: /Select Food Court/ })).toBeEnabled();
+    expect(reads).toBe(0);
+    await account.click();
+    await expect.poll(() => reads).toBe(1);
+    await page.getByRole("link", { name: "About CampusBite" }).click();
+    await expect(page).toHaveURL(origin + "/about");
+    await page.goBack();
+    await expect(page.getByText(second.email, { exact: true })).toBeVisible();
+    release();
+    await expect(page.getByLabel("Display name")).toHaveValue(second.user_metadata.campusbite_name);
+    await expect(page.getByText(first.email, { exact: true })).toHaveCount(0);
+    expect(reads).toBe(2);
+    // A restored browser document must check the active session before showing private fields.
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })));
+    await expect(page.getByLabel("Display name")).toHaveCount(0);
+    await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })));
+    await expect(page.getByLabel("Display name")).toHaveValue(second.user_metadata.campusbite_name);
+    expect(reads).toBe(3);
+  } finally {
+    release();
   }
 });
 

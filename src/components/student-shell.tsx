@@ -8,6 +8,7 @@ import { useEffect, useRef } from "react";
 import { cartItems, LiveStorefronts, update, usePreview, usePreviewReady } from "@/lib/preview";
 import { foodCourts, money, type Product, type Stall, type FoodCourt } from "@/lib/campus";
 import { Brand } from "./ui";
+import { useAccountVisit } from "./account-visit";
 import { StudentFooter } from "./student-footer";
 
 const navigation = [
@@ -64,6 +65,7 @@ export function StudentShell({ children, courts, storefronts }: {
 
 function StudentNavigation({ children, courts, hasCatalog }: { children: React.ReactNode; courts: readonly FoodCourt[]; hasCatalog: boolean }) {
   const path = usePathname();
+  const visit = useAccountVisit();
   const data = usePreview();
   const ready = usePreviewReady();
   const courtDialog = useRef<HTMLDialogElement>(null);
@@ -114,7 +116,8 @@ function StudentNavigation({ children, courts, hasCatalog }: { children: React.R
     </aside>}
     <nav aria-label="Main navigation" className="mobile-student-nav">
       <div className="wrap mobile-nav-inner">
-        {mobileNavigation.map(({ href, label, icon: Icon }) => <Link key={href} prefetch={hasCatalog && (href === "/account" ? null : true)} href={href} aria-current={mobileActive === href ? "page" : undefined}><Icon size={20} aria-hidden="true" />{label}<NavigationHint immediate={href === "/account"} /></Link>)}
+        {mobileNavigation.map(({ href, label, icon: Icon }) => <Link key={href} prefetch={hasCatalog} href={href}
+          onNavigate={href === "/account" && path !== "/account" ? visit.begin : undefined} aria-current={mobileActive === href ? "page" : undefined}><Icon size={20} aria-hidden="true" />{label}<NavigationHint immediate={href === "/account"} /></Link>)}
       </div>
     </nav>
   </>;

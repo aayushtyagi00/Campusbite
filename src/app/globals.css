@@ -498,7 +498,6 @@ svg { flex-shrink: 0; }
   to { transform: scaleX(.8); }
 }
 .student-placeholder { background: var(--pale); }
-.account-placeholder { width: min(100%, 20rem); height: 3rem; border-radius: 10px; }
 .menu-placeholder { min-height: 8rem; }
 .student-main:has(> .stall-navigation-preview) > :not(.stall-navigation-preview) { visibility: hidden; }
 .stall-navigation-preview {
