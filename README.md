@@ -1,6 +1,87 @@
-# CampusBite
+<div align="center">
 
-Mobile-first scheduled food pickup for LPU. CampusBite has a local preview and a provider-backed commerce mode.
+# 🍱 CampusBite — Scheduled Campus Food Pickup
+
+**Mobile-first scheduled food pickup platform for Lovely Professional University (LPU) — with student ordering, vendor fulfillment boards, owner admin controls, Razorpay payments, and Supabase RLS.**
+
+[![Live Demo](https://img.shields.io/badge/Live%20App-campusbite--lpu.vercel.app-EA580C?style=for-the-badge&logo=vercel&logoColor=white)](https://campusbite-lpu.vercel.app)
+[![Next.js](https://img.shields.io/badge/Next.js-16.2-000000?style=for-the-badge&logo=next.js&logoColor=white)](https://nextjs.org/)
+[![React](https://img.shields.io/badge/React-19.2-20232A?style=for-the-badge&logo=react&logoColor=61DAFB)](https://react.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Supabase](https://img.shields.io/badge/Supabase-Auth_%26_Postgres_RLS-3ECF8E?style=for-the-badge&logo=supabase&logoColor=white)](https://supabase.com/)
+[![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-4.2-38B2AC?style=for-the-badge&logo=tailwind-css&logoColor=white)](https://tailwindcss.com/)
+[![Playwright](https://img.shields.io/badge/E2E-Playwright-2EAD33?style=for-the-badge&logo=playwright&logoColor=white)](https://playwright.dev/)
+
+[Open Live App](https://campusbite-lpu.vercel.app) • [Workspaces](#-workspaces--routes) • [Architecture](#-architecture) • [Tech Stack](#-tech-stack) • [Operations Runbook](#-full-deployment--operations-runbook)
+
+</div>
+
+---
+
+## ✨ Overview
+
+**CampusBite** eliminates food-court queues at LPU by letting students browse campus stalls, reserve a time-boxed pickup window, pay online via Razorpay, receive real-time order alerts, and collect orders with a verified pickup code. It supports both a **local preview mode** and a **live commerce mode** backed by Supabase Auth (with Google + TOTP for admin), PostgreSQL Row-Level Security, Cloudflare Turnstile, Web Push notifications, and scheduled refund/expiry workers.
+
+## 🧭 Workspaces & Routes
+
+| Workspace | Route | Workflows |
+| :--- | :--- | :--- |
+| **Student Ordering** | / · /stalls/[id] · /account | Browse stalls, register/sign in, pick a pickup window, pay, track orders & refunds |
+| **Vendor Portal** | /vendor | Apply as a vendor or sign in with an authorized email |
+| **Vendor Workspace** | /vendor/board | Fulfill orders, verify pickup codes, manage menu/categories, inventory & weekly schedules |
+| **Admin Workspace** | /admin | Review applications, manage shop access (Google + TOTP), publish storefronts, set capacity & review payment journal |
+
+## 🏗️ Architecture
+
+`mermaid
+flowchart LR
+    S[Student PWA] -->|Browse & Checkout| App[Next.js 16 App Router]
+    V[Vendor Board] -->|Realtime / Polling| App
+    A[Owner Admin + TOTP] -->|Protected Routes| App
+    App -->|Auth, RLS & Storage| Supa[(Supabase Postgres)]
+    App -->|Checkout & Webhooks| Rzp[Razorpay Payments]
+    App -->|Device Alerts| Push[Web Push / VAPID]
+    App -->|Bot Protection| CF[Cloudflare Turnstile]
+`
+
+## 🛠️ Tech Stack
+
+| Layer | Technologies |
+| :--- | :--- |
+| **Framework** | Next.js 16.2 (App Router), React 19.2, TypeScript 5.9 |
+| **Styling & UI** | Tailwind CSS v4.2, DM Sans (@fontsource-variable), Lucide React |
+| **Database & Auth** | Supabase (@supabase/ssr, @supabase/supabase-js), PostgreSQL RLS, Google OAuth, TOTP MFA |
+| **Payments & Security** | Razorpay Checkout & Webhooks, Cloudflare Turnstile, Web Push (web-push) |
+| **Testing** | Node policy test runner + PGlite (
+pm run test:policies), Playwright E2E, ESLint 10 |
+
+## 💻 Quick Start
+
+Requires **Node.js 22.13+**.
+
+`sh
+git clone https://github.com/aayushtyagi00/Campusbite.git
+cd Campusbite
+npm ci
+npm run dev
+`
+
+Common checks:
+
+`sh
+npm run lint
+npm run typecheck
+npm run test:policies
+npm run build
+npm run test:e2e
+`
+
+---
+
+## 📖 Full Deployment & Operations Runbook
+
+<details>
+<summary><strong>Click to expand complete setup, migrations, Razorpay, Turnstile, peak-time testing & incident runbook</strong></summary>
 
 ## Run locally
 
@@ -223,3 +304,12 @@ Photo assets in `public/food/` come from the existing Stitch HTML exports. Addit
 | Campus-wide incident | Use **Admin → Commerce operations → Pause new campus orders**. Continue processing confirmed orders and webhook deliveries. Check the last worker result, resolve the incident, perform a controlled test, then resume ordering. |
 
 Measure counter wait on site from arrival to handoff. The journal dashboard reports on-time readiness for accepted orders whose promised windows have ended. Compare the pilot count, refunds, duplicate handoffs and vendor feedback with the plan before widening access.
+
+
+</details>
+
+---
+
+<div align="center">
+  <sub>Built by <a href="https://github.com/aayushtyagi00">Aayush Tyagi</a> · <a href="https://campusbite-lpu.vercel.app">campusbite-lpu.vercel.app</a></sub>
+</div>
