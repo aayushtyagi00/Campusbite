@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import { connection } from "next/server";
+import { Analytics } from "@vercel/analytics/next";
 import "@fontsource-variable/dm-sans";
 import "./globals.css";
 
@@ -11,5 +12,5 @@ export const viewport: Viewport = { themeColor: "#f8f7f0" };
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   await connection();
-  return <html lang="en-IN"><body><a href="#main" className="skip">Skip to content</a>{children}</body></html>;
+  return <html lang="en-IN"><body><a href="#main" className="skip">Skip to content</a>{children}<Analytics /></body></html>;
 }
